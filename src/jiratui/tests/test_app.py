@@ -7,11 +7,11 @@ from jiratui.api_controller.controller import APIController, APIControllerRespon
 from jiratui.app import JiraApp
 from jiratui.config import ApplicationConfiguration
 from jiratui.models import JiraServerInfo, WorkItemsSearchOrderBy
-from jiratui.widgets.config_info import ConfigFileScreen
-from jiratui.widgets.help import HelpScreen
-from jiratui.widgets.quit import QuitScreen
-from jiratui.widgets.screens import MainScreen
-from jiratui.widgets.server_info import ServerInfoScreen
+from jiratui.widgets.screen import MainScreen
+from jiratui.widgets.screens.config import ConfigFileScreen
+from jiratui.widgets.screens.help import HelpScreen
+from jiratui.widgets.screens.quit import QuitScreen
+from jiratui.widgets.screens.server import ServerInfoScreen
 
 
 @pytest.fixture()
@@ -34,10 +34,15 @@ def app_with_unrecognized_config_theme() -> JiraApp:
         on_start_up_only_fetch_projects=False,
         log_file='',
         log_level='WARNING',
+        enable_logging=False,
         theme='foo',
         ssl=None,
         search_results_default_order=WorkItemsSearchOrderBy.CREATED_DESC,
         search_on_startup=False,
+        show_keybinding_hints=False,
+        view_work_item_after_creation=False,
+        enable_recent_history=False,
+        enable_goto=False,
     )
     app = JiraApp(config_mock)
     app.api = APIController(config_mock)
@@ -65,10 +70,15 @@ def app_with_input_and_config_theme() -> JiraApp:
         on_start_up_only_fetch_projects=False,
         log_file='',
         log_level='WARNING',
+        enable_logging=False,
         theme='flexoki',
         ssl=None,
         search_results_default_order=WorkItemsSearchOrderBy.CREATED_DESC,
         search_on_startup=False,
+        show_keybinding_hints=False,
+        view_work_item_after_creation=False,
+        enable_recent_history=False,
+        enable_goto=False,
     )
     app = JiraApp(config_mock, user_theme='monokai')
     app.api = APIController(config_mock)
@@ -96,10 +106,15 @@ def app_with_input_theme() -> JiraApp:
         on_start_up_only_fetch_projects=False,
         log_file='',
         log_level='WARNING',
+        enable_logging=False,
         theme=None,
         ssl=None,
         search_results_default_order=WorkItemsSearchOrderBy.CREATED_DESC,
         search_on_startup=False,
+        show_keybinding_hints=False,
+        view_work_item_after_creation=False,
+        enable_recent_history=False,
+        enable_goto=False,
     )
     app = JiraApp(config_mock, user_theme='monokai')
     app.api = APIController(config_mock)
@@ -127,10 +142,15 @@ def app_without_config_theme() -> JiraApp:
         on_start_up_only_fetch_projects=False,
         log_file='',
         log_level='WARNING',
+        enable_logging=False,
         theme=None,
         ssl=None,
         search_results_default_order=WorkItemsSearchOrderBy.CREATED_DESC,
         search_on_startup=False,
+        show_keybinding_hints=False,
+        view_work_item_after_creation=False,
+        enable_recent_history=False,
+        enable_goto=False,
     )
     app = JiraApp(config_mock)
     app.api = APIController(config_mock)
@@ -158,10 +178,15 @@ def app() -> JiraApp:
         on_start_up_only_fetch_projects=False,
         log_file='',
         log_level='WARNING',
+        enable_logging=False,
         theme='dracula',
         ssl=None,
         search_results_default_order=WorkItemsSearchOrderBy.CREATED_DESC,
         search_on_startup=False,
+        show_keybinding_hints=False,
+        view_work_item_after_creation=False,
+        enable_recent_history=False,
+        enable_goto=False,
     )
     app = JiraApp(config_mock)
     app.api = APIController(config_mock)
@@ -169,9 +194,9 @@ def app() -> JiraApp:
     return app
 
 
-@patch('jiratui.widgets.screens.MainScreen.fetch_statuses')
-@patch('jiratui.widgets.screens.MainScreen.fetch_issue_types')
-@patch('jiratui.widgets.screens.MainScreen.fetch_projects')
+@patch('jiratui.widgets.screen.MainScreen.fetch_statuses')
+@patch('jiratui.widgets.screen.MainScreen.fetch_issue_types')
+@patch('jiratui.widgets.screen.MainScreen.fetch_projects')
 @pytest.mark.asyncio
 async def test_application_title(
     search_projects_mock: AsyncMock,
@@ -185,9 +210,9 @@ async def test_application_title(
         assert pilot.app.title == 'JiraTUI'
 
 
-@patch('jiratui.widgets.screens.MainScreen.fetch_statuses')
-@patch('jiratui.widgets.screens.MainScreen.fetch_issue_types')
-@patch('jiratui.widgets.screens.MainScreen.fetch_projects')
+@patch('jiratui.widgets.screen.MainScreen.fetch_statuses')
+@patch('jiratui.widgets.screen.MainScreen.fetch_issue_types')
+@patch('jiratui.widgets.screen.MainScreen.fetch_projects')
 @pytest.mark.asyncio
 async def test_application_title_with_custom_title(
     search_projects_mock: AsyncMock,
@@ -201,10 +226,10 @@ async def test_application_title_with_custom_title(
         assert pilot.app.title == 'Hello World!'
 
 
-@patch('jiratui.widgets.screens.APIController.server_info')
-@patch('jiratui.widgets.screens.MainScreen.fetch_statuses')
-@patch('jiratui.widgets.screens.MainScreen.fetch_issue_types')
-@patch('jiratui.widgets.screens.MainScreen.fetch_projects')
+@patch('jiratui.widgets.screen.APIController.server_info')
+@patch('jiratui.widgets.screen.MainScreen.fetch_statuses')
+@patch('jiratui.widgets.screen.MainScreen.fetch_issue_types')
+@patch('jiratui.widgets.screen.MainScreen.fetch_projects')
 @pytest.mark.asyncio
 async def test_application_title_without_custom_title_with_server_info(
     search_projects_mock: AsyncMock,
@@ -235,10 +260,10 @@ async def test_application_title_without_custom_title_with_server_info(
         assert pilot.app.title == 'JiraTUI - my title'
 
 
-@patch('jiratui.widgets.screens.APIController.server_info')
-@patch('jiratui.widgets.screens.MainScreen.fetch_statuses')
-@patch('jiratui.widgets.screens.MainScreen.fetch_issue_types')
-@patch('jiratui.widgets.screens.MainScreen.fetch_projects')
+@patch('jiratui.widgets.screen.APIController.server_info')
+@patch('jiratui.widgets.screen.MainScreen.fetch_statuses')
+@patch('jiratui.widgets.screen.MainScreen.fetch_issue_types')
+@patch('jiratui.widgets.screen.MainScreen.fetch_projects')
 @pytest.mark.asyncio
 async def test_application_title_with_custom_title_with_server_info(
     search_projects_mock: AsyncMock,
@@ -270,9 +295,9 @@ async def test_application_title_with_custom_title_with_server_info(
 
 
 @patch.object(ServerInfoScreen, '_get_server_info')
-@patch('jiratui.widgets.screens.MainScreen.fetch_statuses')
-@patch('jiratui.widgets.screens.MainScreen.fetch_issue_types')
-@patch('jiratui.widgets.screens.MainScreen.fetch_projects')
+@patch('jiratui.widgets.screen.MainScreen.fetch_statuses')
+@patch('jiratui.widgets.screen.MainScreen.fetch_issue_types')
+@patch('jiratui.widgets.screen.MainScreen.fetch_projects')
 @pytest.mark.asyncio
 async def test_open_server_info_screen(
     search_projects_mock: AsyncMock,
@@ -303,9 +328,9 @@ async def test_open_server_info_screen(
 
 
 @patch.object(ServerInfoScreen, '_get_server_info')
-@patch('jiratui.widgets.screens.MainScreen.fetch_statuses')
-@patch('jiratui.widgets.screens.MainScreen.fetch_issue_types')
-@patch('jiratui.widgets.screens.MainScreen.fetch_projects')
+@patch('jiratui.widgets.screen.MainScreen.fetch_statuses')
+@patch('jiratui.widgets.screen.MainScreen.fetch_issue_types')
+@patch('jiratui.widgets.screen.MainScreen.fetch_projects')
 @pytest.mark.asyncio
 async def test_close_server_info_screen(
     search_projects_mock: AsyncMock,
@@ -338,9 +363,9 @@ async def test_close_server_info_screen(
 
 
 @patch.object(ConfigFileScreen, '_get_data')
-@patch('jiratui.widgets.screens.MainScreen.fetch_statuses')
-@patch('jiratui.widgets.screens.MainScreen.fetch_issue_types')
-@patch('jiratui.widgets.screens.MainScreen.fetch_projects')
+@patch('jiratui.widgets.screen.MainScreen.fetch_statuses')
+@patch('jiratui.widgets.screen.MainScreen.fetch_issue_types')
+@patch('jiratui.widgets.screen.MainScreen.fetch_projects')
 @pytest.mark.asyncio
 async def test_open_config_screen(
     search_projects_mock: AsyncMock,
@@ -360,9 +385,9 @@ async def test_open_config_screen(
 
 
 @patch.object(ConfigFileScreen, '_get_data')
-@patch('jiratui.widgets.screens.MainScreen.fetch_statuses')
-@patch('jiratui.widgets.screens.MainScreen.fetch_issue_types')
-@patch('jiratui.widgets.screens.MainScreen.fetch_projects')
+@patch('jiratui.widgets.screen.MainScreen.fetch_statuses')
+@patch('jiratui.widgets.screen.MainScreen.fetch_issue_types')
+@patch('jiratui.widgets.screen.MainScreen.fetch_projects')
 @pytest.mark.asyncio
 async def test_close_config_screen(
     search_projects_mock: AsyncMock,
@@ -383,9 +408,9 @@ async def test_close_config_screen(
         assert isinstance(app.screen, MainScreen)
 
 
-@patch('jiratui.widgets.screens.MainScreen.fetch_statuses')
-@patch('jiratui.widgets.screens.MainScreen.fetch_issue_types')
-@patch('jiratui.widgets.screens.MainScreen.fetch_projects')
+@patch('jiratui.widgets.screen.MainScreen.fetch_statuses')
+@patch('jiratui.widgets.screen.MainScreen.fetch_issue_types')
+@patch('jiratui.widgets.screen.MainScreen.fetch_projects')
 @pytest.mark.asyncio
 async def test_open_help_screen(
     search_projects_mock: AsyncMock,
@@ -398,9 +423,9 @@ async def test_open_help_screen(
         assert isinstance(app.screen, HelpScreen)
 
 
-@patch('jiratui.widgets.screens.MainScreen.fetch_statuses')
-@patch('jiratui.widgets.screens.MainScreen.fetch_issue_types')
-@patch('jiratui.widgets.screens.MainScreen.fetch_projects')
+@patch('jiratui.widgets.screen.MainScreen.fetch_statuses')
+@patch('jiratui.widgets.screen.MainScreen.fetch_issue_types')
+@patch('jiratui.widgets.screen.MainScreen.fetch_projects')
 @pytest.mark.asyncio
 async def test_close_help_screen(
     search_projects_mock: AsyncMock,
@@ -415,9 +440,9 @@ async def test_close_help_screen(
         assert isinstance(app.screen, MainScreen)
 
 
-@patch('jiratui.widgets.screens.MainScreen.fetch_statuses')
-@patch('jiratui.widgets.screens.MainScreen.fetch_issue_types')
-@patch('jiratui.widgets.screens.MainScreen.fetch_projects')
+@patch('jiratui.widgets.screen.MainScreen.fetch_statuses')
+@patch('jiratui.widgets.screen.MainScreen.fetch_issue_types')
+@patch('jiratui.widgets.screen.MainScreen.fetch_projects')
 @pytest.mark.asyncio
 async def test_application_quits_without_confirmation(
     search_projects_mock: AsyncMock,
@@ -431,9 +456,9 @@ async def test_application_quits_without_confirmation(
         assert isinstance(app.screen, MainScreen)
 
 
-@patch('jiratui.widgets.screens.MainScreen.fetch_statuses')
-@patch('jiratui.widgets.screens.MainScreen.fetch_issue_types')
-@patch('jiratui.widgets.screens.MainScreen.fetch_projects')
+@patch('jiratui.widgets.screen.MainScreen.fetch_statuses')
+@patch('jiratui.widgets.screen.MainScreen.fetch_issue_types')
+@patch('jiratui.widgets.screen.MainScreen.fetch_projects')
 @pytest.mark.asyncio
 async def test_application_quits_with_confirmation_no_exit(
     search_projects_mock: AsyncMock,
@@ -452,9 +477,9 @@ async def test_application_quits_with_confirmation_no_exit(
         assert isinstance(app.screen, MainScreen)
 
 
-@patch('jiratui.widgets.screens.MainScreen.fetch_statuses')
-@patch('jiratui.widgets.screens.MainScreen.fetch_issue_types')
-@patch('jiratui.widgets.screens.MainScreen.fetch_projects')
+@patch('jiratui.widgets.screen.MainScreen.fetch_statuses')
+@patch('jiratui.widgets.screen.MainScreen.fetch_issue_types')
+@patch('jiratui.widgets.screen.MainScreen.fetch_projects')
 @pytest.mark.asyncio
 async def test_application_theme_from_config(
     search_projects_mock: AsyncMock,
@@ -466,9 +491,9 @@ async def test_application_theme_from_config(
         assert pilot.app.theme == 'dracula'
 
 
-@patch('jiratui.widgets.screens.MainScreen.fetch_statuses')
-@patch('jiratui.widgets.screens.MainScreen.fetch_issue_types')
-@patch('jiratui.widgets.screens.MainScreen.fetch_projects')
+@patch('jiratui.widgets.screen.MainScreen.fetch_statuses')
+@patch('jiratui.widgets.screen.MainScreen.fetch_issue_types')
+@patch('jiratui.widgets.screen.MainScreen.fetch_projects')
 @pytest.mark.asyncio
 async def test_application_with_default_theme(
     search_projects_mock: AsyncMock,
@@ -480,9 +505,9 @@ async def test_application_with_default_theme(
         assert pilot.app.theme == 'textual-dark'
 
 
-@patch('jiratui.widgets.screens.MainScreen.fetch_statuses')
-@patch('jiratui.widgets.screens.MainScreen.fetch_issue_types')
-@patch('jiratui.widgets.screens.MainScreen.fetch_projects')
+@patch('jiratui.widgets.screen.MainScreen.fetch_statuses')
+@patch('jiratui.widgets.screen.MainScreen.fetch_issue_types')
+@patch('jiratui.widgets.screen.MainScreen.fetch_projects')
 @pytest.mark.asyncio
 async def test_application_with_input_theme(
     search_projects_mock: AsyncMock,
@@ -494,9 +519,9 @@ async def test_application_with_input_theme(
         assert pilot.app.theme == 'monokai'
 
 
-@patch('jiratui.widgets.screens.MainScreen.fetch_statuses')
-@patch('jiratui.widgets.screens.MainScreen.fetch_issue_types')
-@patch('jiratui.widgets.screens.MainScreen.fetch_projects')
+@patch('jiratui.widgets.screen.MainScreen.fetch_statuses')
+@patch('jiratui.widgets.screen.MainScreen.fetch_issue_types')
+@patch('jiratui.widgets.screen.MainScreen.fetch_projects')
 @pytest.mark.asyncio
 async def test_application_with_input_and_config_theme(
     search_projects_mock: AsyncMock,
@@ -508,9 +533,9 @@ async def test_application_with_input_and_config_theme(
         assert pilot.app.theme == 'monokai'
 
 
-@patch('jiratui.widgets.screens.MainScreen.fetch_statuses')
-@patch('jiratui.widgets.screens.MainScreen.fetch_issue_types')
-@patch('jiratui.widgets.screens.MainScreen.fetch_projects')
+@patch('jiratui.widgets.screen.MainScreen.fetch_statuses')
+@patch('jiratui.widgets.screen.MainScreen.fetch_issue_types')
+@patch('jiratui.widgets.screen.MainScreen.fetch_projects')
 @pytest.mark.asyncio
 async def test_application_with_unrecognized_config_theme(
     search_projects_mock: AsyncMock,
@@ -543,12 +568,14 @@ def config_dict() -> dict:
         'on_start_up_only_fetch_projects': False,
         'log_file': '',
         'log_level': 'ERROR',
+        'enable_logging': False,
         'theme': None,
         'search_results_page_filtering_enabled': False,
         'search_results_default_order': WorkItemsSearchOrderBy.CREATED_DESC,
         'enable_advanced_full_text_search': True,
         'full_text_search_minimum_term_length': 3,
         'search_on_startup': False,
+        'show_keybinding_hints': False,
     }
 
 

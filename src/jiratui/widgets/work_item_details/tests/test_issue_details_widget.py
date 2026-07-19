@@ -21,7 +21,7 @@ from jiratui.models import (
     TimeTracking,
 )
 from jiratui.widgets.commons import FieldMode
-from jiratui.widgets.commons.adf import ADFTextAreaWidget
+from jiratui.widgets.commons.adf import ReadOnlyADFMarkdownTextAreaWidget
 from jiratui.widgets.commons.base import MultiUserPickerAutoComplete
 from jiratui.widgets.commons.users import JiraUserInput, UsersAutoComplete
 from jiratui.widgets.commons.widgets import (
@@ -31,7 +31,7 @@ from jiratui.widgets.commons.widgets import (
     NumericInputWidget,
     SingleUserPickerWidget,
 )
-from jiratui.widgets.screens import WorkItemSearchResult
+from jiratui.widgets.screen import WorkItemSearchResult
 from jiratui.widgets.work_item_details.details import IssueDetailsWidget
 from jiratui.widgets.work_item_details.fields import (
     IssueDetailsPrioritySelection,
@@ -39,7 +39,7 @@ from jiratui.widgets.work_item_details.fields import (
     WorkItemDetailsDueDate,
 )
 from jiratui.widgets.work_item_details.flag_work_item import FlagWorkItemScreen
-from jiratui.widgets.work_item_details.work_log import LogWorkScreen, WorkItemWorkLogScreen
+from jiratui.widgets.work_item_worklog.screens import WorkItemWorkLogScreen
 
 
 @pytest.fixture
@@ -197,15 +197,16 @@ def jira_issue() -> JiraIssue:
                 ),
             ),
         ],
+        time_tracking=TimeTracking(time_spent='10'),
     )
 
 
 @patch.object(APIController, 'search_users_assignable_to_issue')
 @patch.object(APIController, 'get_issue')
-@patch('jiratui.widgets.screens.MainScreen._search_work_items')
-@patch('jiratui.widgets.screens.MainScreen.fetch_statuses')
-@patch('jiratui.widgets.screens.MainScreen.fetch_issue_types')
-@patch('jiratui.widgets.screens.MainScreen.fetch_projects')
+@patch('jiratui.widgets.screen.MainScreen._search_work_items')
+@patch('jiratui.widgets.screen.MainScreen.fetch_statuses')
+@patch('jiratui.widgets.screen.MainScreen.fetch_issue_types')
+@patch('jiratui.widgets.screen.MainScreen.fetch_projects')
 @pytest.mark.asyncio
 async def test_search_users_by_issue_key(
     search_projects_mock: AsyncMock,
@@ -264,10 +265,10 @@ async def test_search_users_by_issue_key(
 
 @patch.object(APIController, 'search_users_assignable_to_issue')
 @patch.object(APIController, 'get_issue')
-@patch('jiratui.widgets.screens.MainScreen._search_work_items')
-@patch('jiratui.widgets.screens.MainScreen.fetch_statuses')
-@patch('jiratui.widgets.screens.MainScreen.fetch_issue_types')
-@patch('jiratui.widgets.screens.MainScreen.fetch_projects')
+@patch('jiratui.widgets.screen.MainScreen._search_work_items')
+@patch('jiratui.widgets.screen.MainScreen.fetch_statuses')
+@patch('jiratui.widgets.screen.MainScreen.fetch_issue_types')
+@patch('jiratui.widgets.screen.MainScreen.fetch_projects')
 @pytest.mark.asyncio
 async def test_select_and_display_work_item(
     search_projects_mock: AsyncMock,
@@ -860,7 +861,6 @@ async def test_build_payload_for_update_with_reporter_unchanged(
         assert payload == {}
 
 
-# TODO
 @patch.object(LabelsWidget, 'value_has_changed', PropertyMock(return_value=False))
 @pytest.mark.asyncio
 async def test_build_payload_for_update_update_additional_fields_enabled_labels_field_value_unchanged(
@@ -893,7 +893,6 @@ async def test_build_payload_for_update_update_additional_fields_enabled_labels_
             assert payload == {}
 
 
-# TODO
 @patch.object(LabelsWidget, 'value_has_changed', PropertyMock(return_value=True))
 @pytest.mark.asyncio
 async def test_build_payload_for_update_update_additional_fields_enabled_labels_field_value_changed(
@@ -1102,6 +1101,8 @@ async def test_clear_form(app: JiraApp):
         assert details_widget._work_item_is_flagged is None
         assert details_widget._issue_supports_flagging is True
         assert details_widget.work_item_flag_widget.show is False
+        assert len(details_widget.time_tracking_container.children) == 0
+        assert len(details_widget.dynamic_fields_widgets_container.children) == 0
 
 
 @patch.object(APIController, 'update_issue')
@@ -1486,7 +1487,7 @@ async def test_add_dynamic_widgets(
     )
     widget_4 = SingleUserPickerWidget(mode=FieldMode.UPDATE, field_id='user', jira_field_key='user')
     create_dynamic_widgets_for_updating_work_item_mock.return_value = [
-        ADFTextAreaWidget(mode=FieldMode.UPDATE, field_id='environment'),
+        ReadOnlyADFMarkdownTextAreaWidget(field_id='environment', jira_field_key='environment'),
         widget_2,
         NumericInputWidget(mode=FieldMode.UPDATE, field_id='score', jira_field_key='score'),
         widget_4,
@@ -1504,10 +1505,10 @@ async def test_add_dynamic_widgets(
         children = list(details_widget.dynamic_fields_widgets_container.children)
         assert isinstance(children[0], MultiUserPickerWidget)
         assert isinstance(children[1], SingleUserPickerWidget)
-        assert isinstance(children[2], NumericInputWidget)
-        assert isinstance(children[3], MultiUserPickerAutoComplete)
-        assert isinstance(children[4], UsersAutoComplete)
-        assert isinstance(children[5], ADFTextAreaWidget)
+        assert isinstance(children[2], ReadOnlyADFMarkdownTextAreaWidget)
+        assert isinstance(children[3], NumericInputWidget)
+        assert isinstance(children[4], MultiUserPickerAutoComplete)
+        assert isinstance(children[5], UsersAutoComplete)
 
 
 @pytest.mark.asyncio
@@ -1575,17 +1576,46 @@ async def test_action_flag_work_item_does_not_open_modal_screen(
         assert not isinstance(app.screen, FlagWorkItemScreen)
 
 
-@patch.object(IssueDetailsWidget, 'issue')
+@patch.object(APIController, 'search_users_assignable_to_issue')
+@patch.object(APIController, 'get_issue')
+@patch('jiratui.widgets.screen.MainScreen._search_work_items')
+@patch('jiratui.widgets.screen.MainScreen.fetch_statuses')
+@patch('jiratui.widgets.screen.MainScreen.fetch_issue_types')
+@patch('jiratui.widgets.screen.MainScreen.fetch_projects')
 @pytest.mark.asyncio
-async def test_action_view_worklog(issue_mock: Mock, app: JiraApp):
-    # GIVEN
+async def test_action_view_worklog_opens_modal_screen(
+    search_projects_mock: AsyncMock,
+    fetch_issue_types_mock: AsyncMock,
+    fetch_statuses_mock: AsyncMock,
+    search_work_items_mock: AsyncMock,
+    get_issue_mock: AsyncMock,
+    search_users_assignable_to_issue_mock: AsyncMock,
+    jira_issues: list[JiraIssue],
+    app,
+):
+    app.config.search_results_truncate_work_item_summary = 10
+    app.config.search_results_style_work_item_status = False
+    app.config.search_results_style_work_item_type = False
+    app.config.search_results_per_page = 10
+    app.config.show_issue_web_links = False
     async with app.run_test() as pilot:
-        details_widget = IssueDetailsWidget()
-        await app.mount(details_widget)
-        await pilot.pause()
+        # GIVEN
+        search_work_items_mock.return_value = WorkItemSearchResult(
+            total=2,
+            response=JiraIssueSearchResponse(
+                issues=jira_issues, next_page_token=None, is_last=None
+            ),
+        )
+        get_issue_mock.return_value = APIControllerResponse(
+            result=JiraIssueSearchResponse(issues=[jira_issues[1]])
+        )
         # WHEN
-        details_widget.action_view_worklog()
-        # THEN
+        await pilot.press('ctrl+r')
+        await pilot.press('down')
+        await pilot.press('enter')
+        await pilot.press('3')
+        await pilot.press('tab')
+        await pilot.press('ctrl+l')
         assert isinstance(app.screen, WorkItemWorkLogScreen)
 
 
@@ -1596,54 +1626,8 @@ async def test_action_view_worklog_no_issue_set(app: JiraApp):
         details_widget = IssueDetailsWidget()
         await app.mount(details_widget)
         await pilot.pause()
+        assert details_widget.issue is None
         # WHEN
         details_widget.action_view_worklog()
         # THEN
         assert not isinstance(app.screen, WorkItemWorkLogScreen)
-
-
-@patch.object(IssueDetailsWidget, 'issue')
-@pytest.mark.asyncio
-async def test_action_log_work(issue_mock: Mock, app: JiraApp):
-    # GIVEN
-    async with app.run_test() as pilot:
-        details_widget = IssueDetailsWidget()
-        await app.mount(details_widget)
-        await pilot.pause()
-        issue_mock.configure_mock(key='key-2', time_tracking=None)
-        # WHEN
-        details_widget.action_log_work()
-        # THEN
-        assert isinstance(app.screen, LogWorkScreen)
-        assert app.screen._work_item_key == 'key-2'
-        assert app.screen._current_remaining_estimate is None
-
-
-@patch.object(IssueDetailsWidget, 'issue')
-@pytest.mark.asyncio
-async def test_action_log_work_with_time_remaining(issue_mock: Mock, app: JiraApp):
-    # GIVEN
-    async with app.run_test() as pilot:
-        details_widget = IssueDetailsWidget()
-        await app.mount(details_widget)
-        await pilot.pause()
-        issue_mock.configure_mock(key='key-2', time_tracking=TimeTracking(remaining_estimate='1h'))
-        # WHEN
-        details_widget.action_log_work()
-        # THEN
-        assert isinstance(app.screen, LogWorkScreen)
-        assert app.screen._work_item_key == 'key-2'
-        assert app.screen._current_remaining_estimate == '1h'
-
-
-@pytest.mark.asyncio
-async def test_action_log_work_no_issue_set(app: JiraApp):
-    # GIVEN
-    async with app.run_test() as pilot:
-        details_widget = IssueDetailsWidget()
-        await app.mount(details_widget)
-        await pilot.pause()
-        # WHEN
-        details_widget.action_log_work()
-        # THEN
-        assert not isinstance(app.screen, LogWorkScreen)

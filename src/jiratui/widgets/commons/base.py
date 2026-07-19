@@ -1,13 +1,75 @@
+"""This module provides foundational building blocks for field widgets that support both CREATE (new work item)
+and UPDATE (existing work item) modes.
+
+It contains base classes for field widgets, selection widgets, and autocomplete implementations that enable users to
+input and modify Jira work item data.
+
+The architecture is built on mixins and composition, allowing flexible widget creation while maintaining consistent
+interfaces and behavior across different field types.
+
+## AutoComplete Implementations
+
+The module provides three specialized AutoComplete widgets that enable suggestion-based input for complex fields. All
+extend `textual_autocomplete.AutoComplete` and implement fetching suggestions from the Jira API asynchronously.
+
+All three autocomplete implementations follow the same architectural pattern:
+
+| Aspect                       | Details                                                                                      |
+|------------------------------|----------------------------------------------------------------------------------------------|
+| Suggestion Caching | Cached suggestions are updated asynchronously; synchronous methods return cached results     |
+| Async Fetching                       | Private `_fetch_*` or `_search_*` methods fetch suggestions from the Jira API asynchronously |
+| Search String Extraction                       | `get_search_string()` extracts the relevant search term (handles comma-separated lists)                                                                        |
+| Dropdown Control                      | `should_show_dropdown()`  determines whether to display suggestions based on option count    |
+| Completion Application                      | `apply_completion()` applies the user's selection and updates the target widget              |
+
+## Design Patterns
+
+### Mixin-Based Architecture
+
+Instead of deep inheritance chains, the module uses multiple inheritance with mixins:
+
+```shell
+ProjectSelectionWidget
+├── Select (Textual base)
+├── BaseFieldWidget (field properties)
+└── BaseUpdateFieldWidget (change tracking)
+```
+
+This allows:
+
+- **Flexibility**: Mix and match functionality as needed
+- **Clarity**: Each mixin has a single responsibility
+- **Reusability**: Mixins can be combined with different base widgets
+
+### Mode-Aware Initialization
+
+Both selection widgets support CREATE and UPDATE modes with conditional behavior:
+
+**CREATE mode**: Focus on data collection
+**UPDATE mode**: Track original values and changes
+
+### Target Widget Protocol
+
+`MultiUserPickerAutoComplete` and `MultiIssuePickerAutoComplete` expect target widgets to implement specific methods:
+
+- `add_user(account_id, name)` — Stores user selection
+- `update_issues_data(issue_key)` — Stores issue selection
+
+This allows flexible reuse across different Input widget implementations.
+"""
+
 from enum import Enum
 import logging
 from typing import Any, Callable
 
+from textual import work
 from textual.reactive import Reactive, reactive
 from textual.widgets import Input, Select
 from textual_autocomplete import AutoComplete, DropdownItem, TargetState
 
 from jiratui.api_controller.controller import APIController, APIControllerResponse
-from jiratui.models import JiraUser, JQLAutocompleteSuggestion
+from jiratui.config import CONFIGURATION
+from jiratui.models import JiraIssue, JiraUser, JQLAutocompleteSuggestion
 
 logger = logging.getLogger(__name__)
 
@@ -16,18 +78,30 @@ class FieldMode(Enum):
     """Enum to distinguish between field creation and update contexts."""
 
     CREATE = 'create'
+    """Used for cases where all field values are provided from scratch."""
     UPDATE = 'update'
+    """User modifies values while tracking original state and changes."""
 
 
 class BaseFieldWidget:
     """Base mixin for common field widget patterns.
 
-    Provides:
-    - Required field indication via border_subtitle
-    - Standard CSS class management
-    - Mode-aware behavior
+    **Key Properties**:
 
-    ```{Note}
+    - `mode`: The current operational mode (CREATE or UPDATE)
+    - `field_id`: Internal identifier for the field (e.g., "project", "issue_type")
+    - `jira_field_key`: The Jira API field key used when sending values to the Jira API
+    - `required`: Whether the field is mandatory
+
+    **Key Methods**:
+
+    - `setup_base_field()`: Initializes common field properties and visual indicators (border title, required marker (*))
+    - `mark_required()`: Dynamically marks a field as required after initialization
+
+    **Use Case**: Any widget that represents a Jira field should inherit from this mixin to ensure consistent
+    initialization  and UI presentation.
+
+    ```{Important}
     This is a mixin, not a standalone widget. It should be combined with Textual widget classes via multiple
     inheritance.
     ```
@@ -90,13 +164,20 @@ class BaseFieldWidget:
 class BaseUpdateFieldWidget:
     """Base mixin for UPDATE mode widgets with change tracking.
 
-    Provides:
-    - Original value storage
-    - Change detection via value_has_changed property
-    - Update capability management
+    **Key Properties**:
 
-    This is used for widgets in the `work_item_details` context where we need to track changes from the original Jira
-    value.
+    - `original_value`: The original value from Jira before user modifications
+    - `value_has_changed: bool`: A property that determines if the current value differs from the original (must be
+    implemented by subclasses based on their value type)
+
+    **Key Methods**:
+
+    - `setup_base_field()`: Initializes UPDATE mode properties including original value storage and update capability
+    management.
+
+    **Use Case**: Widgets that support the UPDATE mode must inherit from this mixin to track changes and determine what
+    needs to be sent back to Jira. This is used for widgets in the `work_item_details` context where we need to track
+    changes from the original Jira value.
     """
 
     def setup_update_field(
@@ -172,7 +253,37 @@ class ValidationUtils:
 
 
 class ProjectSelectionWidget(Select, BaseFieldWidget, BaseUpdateFieldWidget):
-    """Unified project selection widget that works in both CREATE and UPDATE modes."""
+    """A unified Select dropdown for choosing a Jira project that works in both CREATE and UPDATE modes.
+
+    **Features**:
+
+    - Type-to-search capability for quick project lookup
+    - Dynamic project population via the projects reactive property (CREATE mode only)
+    - Original value restoration in UPDATE mode
+    - Selection tracking with the selection property
+
+    **Initialization Pattern**:
+
+    ```python
+    # CREATE mode
+    project_widget = ProjectSelectionWidget(
+        mode=FieldMode.CREATE,
+        field_id='project',
+        jira_field_key='project',
+        title='Project',
+        required=True,
+    )
+
+    # UPDATE mode
+    project_widget = ProjectSelectionWidget(
+        mode=FieldMode.UPDATE,
+        field_id='project',
+        jira_field_key='project',
+        original_value='PROJ',
+        field_supports_update=True,
+    )
+    ```
+    """
 
     projects: Reactive[dict | None] = reactive(None, init=False, always_update=True)
     """A dictionary with 2 keys:
@@ -193,7 +304,7 @@ class ProjectSelectionWidget(Select, BaseFieldWidget, BaseUpdateFieldWidget):
         original_value: str | None = None,
         field_supports_update: bool = True,
     ):
-        """Initializes a ProjectSelectionWidget.
+        """Initializes a [ProjectSelectionWidget](#jiratui.widgets.commons.base.ProjectSelectionWidget).
 
         Args:
             mode: The field mode (CREATE or UPDATE)
@@ -221,7 +332,7 @@ class ProjectSelectionWidget(Select, BaseFieldWidget, BaseUpdateFieldWidget):
             allow_blank=True,
         )
 
-        # Setup base field properties
+        # setup base field properties
         self.setup_base_field(
             mode=mode,
             field_id=field_id,
@@ -231,7 +342,7 @@ class ProjectSelectionWidget(Select, BaseFieldWidget, BaseUpdateFieldWidget):
             compact=True,
         )
 
-        # Mode-specific setup
+        # mode-specific setup
         if mode == FieldMode.UPDATE:
             self.setup_update_field(
                 jira_field_key=jira_field_key,
@@ -241,7 +352,7 @@ class ProjectSelectionWidget(Select, BaseFieldWidget, BaseUpdateFieldWidget):
             self.add_class('create-update-field-widget')
         else:
             # CREATE mode specific setup
-            self.add_class('create-work-item-project-selector')
+            self.add_class('create-work-item-generic-selector')
 
     def watch_projects(self, projects: dict | None = None) -> None:
         """Watches for changes to the projects reactive property (CREATE mode).
@@ -295,7 +406,26 @@ class ProjectSelectionWidget(Select, BaseFieldWidget, BaseUpdateFieldWidget):
 
 
 class IssueTypeSelectionWidget(Select, BaseFieldWidget, BaseUpdateFieldWidget):
-    """Unified issue type selection widget that works in both CREATE and UPDATE modes."""
+    """A unified Select dropdown for choosing a Jira issue type, supporting both CREATE and UPDATE modes.
+
+    **Features**:
+    - Pre-populated options provided at initialization (unlike [ProjectSelectionWidget](#jiratui.widgets.commons.base.ProjectSelectionWidget))
+    - Type-to-search for quick issue type lookup
+    - Mode-aware behavior with original value restoration in UPDATE mode
+
+    **Initialization Pattern**:
+
+    ```python
+    # CREATE mode with options
+    issue_type_widget = IssueTypeSelectionWidget(
+        mode=FieldMode.CREATE,
+        field_id='issue_type',
+        jira_field_key='issuetype',
+        options=[('Bug', '10001'), ('Story', '10002'), ('Task', '10003')],
+        required=True,
+    )
+    ```
+    """
 
     def __init__(
         self,
@@ -394,9 +524,21 @@ class IssueTypeSelectionWidget(Select, BaseFieldWidget, BaseUpdateFieldWidget):
 
 
 class LabelsAutoComplete(AutoComplete):
-    """AutoComplete for labels that fetches suggestions from Jira API.
+    """Autocomplete for comma-separated labels that fetches suggestions from Jira as the user types.
 
-    This widget works in both CREATE and UPDATE modes, fetching label suggestions dynamically as the user types.
+    **Features**:
+    - Searches the Jira labels field for autocomplete suggestions
+    - Handles comma-separated list input (user can add multiple labels)
+    - Appends selected labels and allows continuation of typing
+    - Minimum query length: 1 character
+
+    **Workflow**:
+
+    - User types a partial label name
+    - Widget calls `_fetch_suggestions()` asynchronously via Jira API
+    - Suggestions are cached and dropdown is displayed
+    - User selects a label
+    - Widget appends it to the existing list and adds a comma for the next entry
     """
 
     def __init__(
@@ -504,7 +646,22 @@ class LabelsAutoComplete(AutoComplete):
 class MultiUserPickerAutoComplete(AutoComplete):
     """AutoComplete for selecting multiple users.
 
-    This widget works in both CREATE and UPDATE modes, fetching users suggestions dynamically as the user types.
+    **Features**:
+    - Searches users by display name and email address
+    - Handles comma-separated list of user names
+    - Tracks account IDs separately from display names for API compatibility
+    - Minimum query length: 2 characters (`MIN_QUERY_TERM_LENGTH`)
+    - Supports custom search functions via the `user_search_function` parameter
+
+    **Workflow**:
+
+    - User types user's name or email (≥2 chars)
+    - Widget calls the provided `user_search_function` asynchronously
+    - Matching users are returned as suggestions with account IDs
+    - User selects a user
+    - Widget calls `target.add_user()` to store both name and account ID
+    - Display refreshes to show user's name; account ID stored internally
+
 
     ````{important}
     The target Input widget will display a comma-separated list of names. However, the widget needs to keep track of
@@ -652,7 +809,22 @@ class MultiUserPickerAutoComplete(AutoComplete):
 class MultiIssuePickerAutoComplete(AutoComplete):
     """AutoComplete for selecting multiple work items by key.
 
-    This widget works in both CREATE and UPDATE modes, fetching issues suggestions dynamically as the user types.
+    **Features**:
+
+    - Searches issues by key and summary via Jira API issue picker
+    - Handles comma-separated list of issue keys
+    - Displays issue key + truncated summary in dropdown, but stores only the key
+    - Minimum query length: 3 characters (`MIN_QUERY_TERM_LENGTH`)
+    - Supports custom search functions via the `issue_search_function` parameter
+
+    **Workflow**:
+
+    - User types issue key or summary (≥3 chars)
+    - Widget calls the provided `issue_search_function` asynchronously
+    - Matching issues are returned with key + summary preview
+    - User selects an issue
+    - Widget calls `target.update_issues_data()` to store the issue key
+    - Display shows only the issue key (removes summary to keep input clean)
 
     ````{important}
     The target Input widget will display a comma-separated list of issues keys. However, the widget needs to keep
@@ -793,3 +965,128 @@ class MultiIssuePickerAutoComplete(AutoComplete):
         self.target.value = new_value
         self.target.cursor_position = len(new_value)
         self.target.update_issues_data(issue_key=highlighted_option_id)  # type:ignore[attr-defined]
+
+
+class WorkItemKeyAutoComplete(AutoComplete):
+    """Autocomplete for a single work item key that fetches suggestions from Jira as the user types.
+
+    **Features**:
+    - Searches work items for autocomplete item key suggestions
+    - Customizable minimum query length
+    - Customizable maximum display length
+    - Customizable search function.
+
+    **Workflow**:
+
+    - User types a partial work item string
+    - Widget searches for suggestions using the function `work_items_search_function` or the default implementation.
+    - Suggestions are cached and dropdown is displayed
+    - User selects a key
+    """
+
+    MIN_QUERY_TERM_LENGTH = 3
+    MAX_DISPLAY_LENGTH = 50
+
+    def __init__(
+        self,
+        target: Input,
+        api_controller: APIController,
+        work_items_search_function: Callable | None = None,
+        minimum_query_length: int | None = None,
+        maximum_display_length: int | None = None,
+    ):
+        """Initializes a [WorkItemKeyAutoComplete](#jiratui.widgets.commons.base.WorkItemKeyAutoComplete) widget.
+
+        Args:
+            target: the Input widget to which this autocomplete will be attached.
+            api_controller: [APIController](#jiratui.api_controller.controller.APIController) instance for fetching
+            suggestions.
+            work_items_search_function: an awaitable callable that returns a list of
+            [JiraIssue](#jiratui.models.JiraIssue). The function will receive a string-based query term.
+            minimum_query_length: the minimum length if a query to trigger the search. Default is 3.
+            maximum_display_length: the maximum number of characters to use for displaying the summary of every work
+            item in the suggestions list. Default is 30.
+        """
+
+        self._api_controller: APIController = api_controller
+        self._cached_suggestions: list[DropdownItem] = []
+        self._last_query = ''
+        self._minimum_query_length = minimum_query_length or self.MIN_QUERY_TERM_LENGTH
+        self._maximum_display_length = maximum_display_length or self.MAX_DISPLAY_LENGTH
+        self._work_items_search_function = work_items_search_function or self._search
+
+        # initialize with empty candidates - will be populated dynamically
+        super().__init__(
+            target=target,
+            candidates=self._get_work_items,  # type:ignore
+        )
+
+    async def _search(self, query: str) -> list[JiraIssue] | None:
+        """Default implementation for searching wok items based on a query term."""
+
+        if query:
+            jql_query = f'summary ~ "{query}" OR description ~ "{query}" OR workItemKey ~ "{query}"'
+            if self._use_advanced_full_text_search():
+                jql_query = f'text ~ "{query}" OR workItemKey ~ "{query}"'
+
+            response: APIControllerResponse = await self._api_controller.search_issues(
+                jql_query=jql_query, fields=['id', 'key', 'summary']
+            )
+
+            if response.success and response.result:
+                return response.result.issues
+        return None
+
+    @staticmethod
+    def _use_advanced_full_text_search() -> bool:
+        return CONFIGURATION.get().enable_advanced_full_text_search
+
+    def _get_work_items(self, target_state: TargetState) -> list[DropdownItem]:
+        """Synchronous wrapper that returns cached suggestions."""
+
+        # get the search string
+        search_string = self.get_search_string(target_state)
+
+        # if query changed, trigger async fetch
+        if search_string and search_string != self._last_query:
+            self._last_query = search_string
+            # schedule async fetch - don't await here since this must be sync
+            # see: https://textual.textualize.io/guide/workers/#work-decorator
+            self._search_work_items(search_string)
+        return self._cached_suggestions
+
+    @work(group='create_subtask', exclusive=True)
+    async def _search_work_items(self, query: str) -> None:
+        """Searches work items asynchronously.
+
+        See Also: https://textual.textualize.io/guide/workers/#work-decorator
+
+        Args:
+            query: the query term to use. This will be used for finding work items using text-based search.
+
+        Returns:
+            None
+        """
+
+        if not query or len(query) < self._minimum_query_length:
+            self._cached_suggestions = []
+            return None
+
+        self._cached_suggestions = []
+
+        work_items: list[JiraIssue] | None = await self._work_items_search_function(query)
+
+        if work_items is not None:
+            for work_item in work_items:
+                main = f'{work_item.key} | {work_item.summary[: self._maximum_display_length]}...'
+                self._cached_suggestions.append(DropdownItem(main=main, id=work_item.key))
+            # trigger dropdown re-evaluation to show the suggestions
+            self._handle_target_update()
+        return None
+
+    def apply_completion(self, value: str, state: TargetState) -> None:
+        """Apply the selected completion to the input."""
+
+        work_item_key = self.option_list.highlighted_option.id
+        self.target.value = work_item_key
+        self.target.cursor_position = len(work_item_key)

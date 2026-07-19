@@ -9,16 +9,144 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Add a new widget `SprintSelectionWidget` that will allow users to select a sprint when creating new work items.
+This feature uses the Jira Software Cloud REST API. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/293
+- Implement a client for the Jira Software Cloud REST API. The application can use this API to retrieve the sprints of a
+project. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/293
+- Add config variable `enable_logging` to enable/disable logging. The default is `False`. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/294
+- Add support for specifying the status of a work item being created. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/295
+
+### Bug Fixes
+
+- Reset the form in the details tab every time the user performs a search. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/291
+- Fix a bug that causes the application to fail when the user create a work item and provides the ID of a sprint. The
+sprint ID must be passed to the API as `int` instead of `str`. The widget `SprintWidget` now returns its value as
+an `int`. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/293
+- Fixes the `ApplicationSession` class to work with async workers and contexts. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/293
+
+### Minor Improvements
+
+- Bump `marklas` to version `0.8.6`. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/293
+
+## [1.10.1] 2026-07-03
+
+### Bug Fixes
+
+- Fix bug that causes to show the flagged status of a work item even though the item is not flagged. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/289
+
+## [1.10.0] 2026-07-03
+
+### Added
+
+- Add support for sessions using `ApplicationSession`. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/276
+- Add support for remembering the last-used directory when uploading files. This uses `ApplicationSession`. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/276
+- Add support for updating worklog entries. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/282
+- **DEPRECATED**: pressing `^t` after selecting an item will no longer open the modal to log work for the item. Instead,
+it will open the modal screen that displays the item's work log entries. The keybind `^t` will be removed in future
+versions. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/282
+- Adds a new widget called `EmptyTextAreaStaticWidget` to serve as a container to add the first content of an empty
+textarea-based field in the Info tab. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/286
+
+### Bug Fixes
+
+- Fixes a bug when the user tries to add a new work log entry and the work item does not have time tracking data set. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/283
+- Fix bugs in tests after fixing issues with the update of textarea-based fields in the Info tab. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/286
+- Fix bug when editing textarea-based fields in the Info tab when the fields do not have content. By [@WangLaoShi](https://github.com/WangLaoShi) in https://github.com/whyisdifficult/jiratui/pull/281
+- Fix bug that prevented flagging a work item. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/287
+
+### Minor Improvements
+
+- Move the checkbox for selecting the last use directory for uploading files to the top of the screen so it can
+(un)checked first. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/277
+- Set `config.enable_recent_history=True` as default. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/277
+- Set `config.enable_goto=True` as default. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/277
+- Bump `click`. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/282
+- Bump `pydanticsettings`. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/282
+- Bump `marklas`. By [@whyisdifficult](https://github.com/whyisdifficult) in
+  - https://github.com/whyisdifficult/jiratui/pull/282
+  - https://github.com/whyisdifficult/jiratui/pull/286
+- Bump `pytest`. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/282
+- Bump `ruff`. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/282
+- Refactor worklog classes to make it possible to reuse some components. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/283
+- Refactor screens and move them to jiratui.widgets.screens. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/
+
+### Documentation
+
+- Update developers documentation related to worklog management. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/283
+
+## [1.9.1] 2026-06-18
+
+### Minor Improvements
+
+- Remove Unicode char for search action
+- Update Github action to publish to PyPI
+
+## [1.9.0] 2026-06-18
+
+### Added
+
+- Add config variable `show_keybinds_hints` to control whether to show keybinding hints in the tabs when the user
+selects a work item. the default is `False`, i.e. no hints are shown; by [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/252
+- Add a new autocomplete widget to search and set the key of a work item parent when creating new work items; by [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/265
+- After creating a new work item the main screen will now open a modal screen to show a quick view of the item just created. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/266
+- Add a new modal screen to view a recent history of work items viewed/updated/created. This can be controlled via the `config.enable_recent_history` variable. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/267
+- Add a new modal screen to quickly Go-To related items. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/268
+
+### Minor Improvements
+
+- Update dev, docs and lint dependencies; by [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/253
+- Update github actions; by [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/254
+- Updated `click` to version `8.4.1`. By [@whyisdifficult](https://github.com/whyisdifficult)
+- Updated `textual-image` to version `0.13.2`. By [@whyisdifficult](https://github.com/whyisdifficult)
+- Updated `marklas` to version `0.8.0`. By [@whyisdifficult](https://github.com/whyisdifficult)
+- Updated `pytest` to version `0.9.1`. By [@whyisdifficult](https://github.com/whyisdifficult)
+- Updated `pytest-asyncio` to version `1.4.0`. By [@whyisdifficult](https://github.com/whyisdifficult)
+
+### Documentation
+
+- Update configuration reference documentation to rename outdated env variable format; by [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/255
+- Documentation for developers and contributors; by [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/263
+
+## [1.8.1] - 2026-05-21
+
+### Added
+
+- Add a config variable `fetch_single_project`. When `default_project_key_or_id` is set the application will fetch a
+single project from the API, the one indicated by `default_project_key_or_id`. This may speed up the launch. If this
+variable is false then the app will fetch all the available projects. When `default_project_key_or_id` is not set
+then `fetch_single_project` is ignored and all available projects will be fetched; by [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/247
+
+### Minor Improvements
+
+- Add missing tests by [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/244
+- Update `textual` by [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/249
+- Update `click` by [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/249
+- Update `pydantic-settings` by [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/249
+
+### Bug Fixes
+
+- Fix bug that causes pixelated images (https://github.com/whyisdifficult/jiratui/issues/224) by [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/245
+- Fix bug when the user cancels editing a rich-text field; by [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/247
+
+## [1.8.0] - 2026-05-16
+
+### Added
+
 - Use `textual-autocomplete` to define a widget for selecting Jira users as assignees in the filters.
 - Use `textual-autocomplete` to define a widget for selecting Jira users as assignees in the work item details pane.
 - Use `textual-autocomplete` to define a widget for selecting Jira users as assignees when creating work items.
 - Use `textual-autocomplete` to define a widget for selecting Jira users as reporters when creating work items.
 - Add support for updating the reporter of a work item.
-- Support for fields with `type:number` when we create new work items. By @whyisdifficult in https://github.com/whyisdifficult/jiratui/pull/203
+- Add Support for fields with `type:number` when we create new work items. By @whyisdifficult in https://github.com/whyisdifficult/jiratui/pull/203
 - Update the search results table after deleting a work item; by [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/205
 - Generate a `LabelsWidget` dynamically rather than defining the widget statically at compose time when the user is updating/editing a work item. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/229
 - Update the `required` state of the parent field's widget based. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/229
-- Added a new key binding to attach a file to a work item. You can now press `n`. The old binding `^u` still works but, it will be removed in future versions. By [@whyisdifficult](https://github.com/whyisdifficult)  in https://github.com/whyisdifficult/jiratui/pull/233
+- Add a new key binding to attach a file to a work item. You can now press `n`. The old binding `^u` still works but, it will be removed in future versions. By [@whyisdifficult](https://github.com/whyisdifficult)  in https://github.com/whyisdifficult/jiratui/pull/233
+- Add support for editing rich-text fields such as Description, Environment, etc.. This uses [Marklas](https://github.com/byExist/marklas). By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/235
+- Add new config variable `enable_updating_rich_text` to enable/disable editing fields that use rich text. The default is `True`. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/235
+- Add new config variable `text_editor` to define the preferred command for editing fields that use rich text. The default is to use the system's default editor. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/235
+- Add support for copying the content of textarea-based fields to the clipboard. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/235
+- Add support for editing rich-text based fields when creating new work items. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/242
 
 ### Changed
 
@@ -29,6 +157,8 @@ autocomplete feature there is no need to fetch all the users anymore.
 cases; by [@vkhitrin](https://github.com/vkhitrin) in https://github.com/whyisdifficult/jiratui/pull/163. This work in this PR
 has been applied in this [PR](https://github.com/whyisdifficult/jiratui/pull/163) to make resolving conflicts more
 manageable. By [@whyisdifficult](https://github.com/whyisdifficult)  in https://github.com/whyisdifficult/jiratui/pull/199
+- Display rich-text based fields in tabs within the Info tab. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/242
+- Refactor the UI for adding ew work items. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/242
 
 ### Bug Fixes
 

@@ -1,11 +1,67 @@
-from datetime import datetime, timezone
+"""Form widget for viewing and editing Jira work item details.
+
+This module provides a comprehensive details form widget that allows users to view and edit
+the fields associated with a Jira work item (issue) within the TUI application. The form
+supports both static (core) and dynamic (custom and additional system) field types, with
+full reactive state management and validation.
+
+Classes:
+    `DynamicFieldsWidgets`: A container widget that holds dynamically generated field widgets for custom fields and
+    additional system fields. Inherits from `ItemGrid`.
+
+    `StaticFieldsWidgets`: A container widget that organizes static (core) work item field widgets in a grid
+    layout. Inherits from `ItemGrid`.
+
+    `IssueDetailsWidget`: The main form widget that displays and manages a comprehensive set of work item fields
+    including summary, assignee, reporter, priority, status, parent, sprint, type, dates, time tracking, and resolution
+    information. Supports both viewing and editing with change detection, validation, and asynchronous updates to Jira.
+
+Key Features:
+    - Displays work item details in an organized form layout
+    - Editable fields with reactive state management
+    - Change detection to track which fields have been modified
+    - Dynamic field generation based on work item edit metadata and configuration
+    - Autocomplete support for user selection (assignees and reporters)
+    - Keyboard shortcuts for quick access (Ctrl+S to save, Ctrl+L for worklog, etc.)
+    - Asynchronous API communication with Jira for updating work items
+    - Support for work item flagging with optional notes
+    - Work log viewing
+    - Time tracking display and management
+    - Priority, status, and parent issue transitions
+
+Typical Usage:
+    The IssueDetailsWidget is typically embedded within a larger screen or view that
+    manages work items:
+
+    ```python
+    from jiratui.widgets.work_item_details.details import IssueDetailsWidget
+
+    details_widget = IssueDetailsWidget()
+    details_widget.issue = jira_issue_object  # Set the work item to display
+    ```
+
+    Users can then interact with the form to view and update work item fields, with
+    changes being persisted to Jira via Ctrl+S.
+
+Dependencies:
+    - textual: TUI framework for widgets and containers
+    - jiratui.models: JiraIssue and related domain models
+    - jiratui.api_controller: API controller for Jira operations
+    - jiratui.widgets.work_item_details.fields: Specialized field widgets
+    - jiratui.widgets.commons: Common widgets and autocomplete providers
+    - jiratui.widgets.work_item_details.work_log: Work log viewing and logging
+    - jiratui.widgets.work_item_details.flag_work_item: Work item flagging
+"""
+
+from dataclasses import dataclass
 from typing import Any, cast
 
 from textual.app import ComposeResult
 from textual.binding import Binding
-from textual.containers import HorizontalGroup, ItemGrid, Right, Vertical, VerticalScroll
+from textual.containers import Center, HorizontalGroup, ItemGrid, Right, Vertical, VerticalScroll
+from textual.message import Message
 from textual.reactive import Reactive, reactive
-from textual.widgets import ProgressBar
+from textual.widgets import LoadingIndicator, ProgressBar
 
 from jiratui.api_controller.controller import APIControllerResponse
 from jiratui.config import CONFIGURATION
@@ -18,7 +74,6 @@ from jiratui.utils.work_item_updates import (
     work_item_reporter_has_changed,
 )
 from jiratui.widgets.base import ReadOnlyTextField
-from jiratui.widgets.commons.adf import ADFTextAreaWidget
 from jiratui.widgets.commons.base import LabelsAutoComplete, MultiUserPickerAutoComplete
 from jiratui.widgets.commons.users import JiraUserInput, UsersAutoComplete
 from jiratui.widgets.commons.widgets import (
@@ -43,15 +98,14 @@ from jiratui.widgets.work_item_details.fields import (
     IssueSummaryField,
     IssueTypeField,
     ProjectIDField,
-    TimeTrackingWidget,
     WorkItemDetailsDueDate,
     WorkItemFlagField,
 )
 from jiratui.widgets.work_item_details.flag_work_item import FlagWorkItemScreen
-from jiratui.widgets.work_item_details.work_log import (
-    LogWorkScreen,
+from jiratui.widgets.work_item_worklog.screens import (
     WorkItemWorkLogScreen,
 )
+from jiratui.widgets.work_item_worklog.widgets import TimeTrackingWidget
 
 
 class DynamicFieldsWidgets(ItemGrid):
@@ -88,6 +142,10 @@ class IssueDetailsWidget(Vertical):
 
     Dynamic widgets are composed dynamically based on the work item's edit metadata and the configuration of the
     application, via the variables `enable_updating_additional_fields` and `update_additional_fields_ignore_ids`.
+
+    **See Also**:
+    - [Use Case: Update Work Item](#use-case-update-work-item)
+    - [Architecture](#architecture-update-work-item-classes)
     """
 
     HELP = 'See Updating Work Items section in the help'
@@ -117,24 +175,23 @@ class IssueDetailsWidget(Vertical):
             show=False,
         ),
         Binding(
-            key='ctrl+l',
+            key='ctrl+l, ctrl+t',
             action='view_worklog',
             description='Worklog',
             show=True,
+            key_display='^l',
         ),
         Binding(
-            key='ctrl+t',
-            action='log_work',
-            description='Log Work',
-            show=True,
-        ),
-        Binding(
-            key='ctrl+f',
-            action='flag_work_item',
-            description='Flag It',
-            show=True,
+            key='ctrl+f', action='flag_work_item', description='Flag', show=True, key_display='^f'
         ),
     ]
+
+    @dataclass
+    class UpdateRecentHistory(Message):
+        work_item_key: str
+        item_type: str | None = None
+        status: str | None = None
+        summary: str | None = None
 
     def __init__(self):
         super().__init__(id='issue_details')
@@ -216,10 +273,6 @@ class IssueDetailsWidget(Vertical):
         return self.query_one(WorkItemDetailsDueDate)
 
     @property
-    def time_tracking_widget(self) -> TimeTrackingWidget:
-        return self.query_one(TimeTrackingWidget)
-
-    @property
     def issue_resolution_date_field(self) -> ReadOnlyTextField:
         return self.query_one('#issue_resolution_date', expect_type=ReadOnlyTextField)
 
@@ -235,7 +288,29 @@ class IssueDetailsWidget(Vertical):
     def dynamic_fields_widgets_container(self) -> DynamicFieldsWidgets:
         return self.query_one(DynamicFieldsWidgets)
 
+    @property
+    def loading_container(self) -> Center:
+        return self.query_one('#work-item-details-loading-container', expect_type=Center)
+
+    @property
+    def content_container(self) -> VerticalScroll:
+        return self.query_one('#issue-details-form', expect_type=VerticalScroll)
+
+    def show_loading(self) -> None:
+        """Shows the loading indicator and hides content."""
+        self.loading_container.display = True
+        self.content_container.display = False
+        self.work_item_flag_widget.display = False
+
+    def hide_loading(self) -> None:
+        """Hides the loading indicator and shows content."""
+        self.loading_container.display = False
+        self.content_container.display = True
+
     def compose(self) -> ComposeResult:
+        with Center(id='work-item-details-loading-container') as loading_container:
+            loading_container.display = False
+            yield LoadingIndicator()
         with Right():
             yield WorkItemFlagField()  # row 0
         with VerticalScroll(id='issue-details-form'):
@@ -302,7 +377,7 @@ class IssueDetailsWidget(Vertical):
                 # set widgets in row 9 - cols 3
                 # yield WorkItemLabelsField()
                 yield HorizontalGroup(id='time-tracking-container', classes='cols-3')
-            yield DynamicFieldsWidgets()
+            yield DynamicFieldsWidgets()  # the container for all the widgets created dynamically
 
     def on_mount(self) -> None:
         """Initializes the autocomplete fields after mounting."""
@@ -393,32 +468,9 @@ class IssueDetailsWidget(Vertical):
         Returns:
             `None`.
         """
+
         if self.issue:
-            self.app.push_screen(
-                WorkItemWorkLogScreen(self.issue.key), self._handle_worklog_screen_dismissal
-            )
-
-    def action_log_work(self) -> None:
-        """Opens a pop-up modal to allow the user to log work for the current work item.
-
-        Returns:
-            None
-        """
-        if self.issue:
-            current_remaining_estimate = None
-            if self.issue.time_tracking:
-                current_remaining_estimate = self.issue.time_tracking.remaining_estimate
-            self.app.push_screen(
-                LogWorkScreen(self.issue.key, current_remaining_estimate),
-                self._request_adding_worklog,
-            )
-
-    def _handle_worklog_screen_dismissal(self, response: dict | None = None) -> None:
-        # when the screen that shows work logs for a work item is dismissed, check the result and if
-        # required fetch the details of the work item to refresh the details form and reflect the changes in time
-        # tracking information
-        if response.get('work_logs_deleted'):
-            self.run_worker(self._refresh_work_item_details)
+            self.app.push_screen(WorkItemWorkLogScreen(self.issue.key, self.issue.time_tracking))
 
     async def _refresh_work_item_details(self) -> None:
         """Fetches the details of the work item to retrieve the latest changes and update the details form.
@@ -431,88 +483,6 @@ class IssueDetailsWidget(Vertical):
         if issue_details_response.success and issue_details_response.result:
             self.issue = issue_details_response.result.issues[0]
 
-    def _request_adding_worklog(self, data: dict) -> None:
-        """Requests a worker to attempt to log work for the currently-selected item.
-
-        Args:
-            data: the data returned by the modal screen after the user clicks the "save" button.
-
-        Returns:
-            None
-        """
-
-        if data:
-            self.run_worker(
-                self._add_worklog(
-                    work_item_key=data.get('key'),
-                    time_spent=data.get('time_spent'),
-                    time_remaining=data.get('time_remaining'),
-                    description=data.get('description'),
-                    started=data.get('started'),
-                    current_remaining_estimate=data.get('current_remaining_estimate'),
-                )
-            )
-
-    async def _add_worklog(
-        self,
-        work_item_key: str,
-        time_spent: str,
-        started: str,
-        time_remaining: str | None = None,
-        description: str | None = None,
-        current_remaining_estimate: str | None = None,
-    ) -> None:
-        """Logs work for a work item.
-
-        Args:
-            work_item_key: the key of the work item whose work log we are updating.
-            time_spent: the time spent on the task. E.g. 1w 1d
-            time_remaining: the time remaining in the task. E.g. 1w 1d
-            description: an optional description of the work done in the task.
-            started: the date/time on which the work was started.
-            current_remaining_estimate: the current remaining estimate of the task.
-
-        Return:
-            None
-        """
-
-        if not work_item_key:
-            self.notify('Select a work item before logging work.', title='Worklog')
-        if not time_spent:
-            # this should not happen but if for some reason it does then make sure to let the user know that we can't
-            # add the worklog
-            self.notify(
-                'You need to provide the time spent on the task to log work', title='Worklog'
-            )
-        else:
-            application = cast('JiraApp', self.app)  # type:ignore[name-defined] # noqa: F821
-            started_datetime: datetime | None = None
-            if started:
-                naive_dt = datetime.fromisoformat(started)
-                # assume the date/time value is in local time and convert to UTC
-                started_datetime = naive_dt.replace(
-                    tzinfo=None
-                ).astimezone()  # make it aware of local TZ as defined by the OS
-                started_datetime = started_datetime.astimezone(timezone.utc)
-            response: APIControllerResponse = await application.api.add_work_item_worklog(
-                issue_key_or_id=work_item_key,
-                started=started_datetime,
-                time_spent=time_spent,
-                time_remaining=time_remaining,
-                comment=description,
-                current_remaining_estimate=current_remaining_estimate,
-            )
-            if response.success:
-                self.notify('Work logged successfully', title='Worklog')
-                # refresh the details of the work item to reflect the changes in time tracking information
-                await self._refresh_work_item_details()
-            else:
-                self.notify(
-                    f'Failed to log work for the item: {response.error}',
-                    severity='error',
-                    title='Worklog',
-                )
-
     def _update_priority_selection(
         self, priorities: list[tuple[str, str]], priority_id: str
     ) -> None:
@@ -522,7 +492,9 @@ class IssueDetailsWidget(Vertical):
                 return
 
     def _setup_priority_selector(
-        self, issue_edit_meta: dict | None, issue_priority: IssuePriority
+        self,
+        issue_edit_meta: dict | None,
+        issue_priority: IssuePriority | None = None,
     ) -> None:
         if issue_edit_meta:
             # the issue may not support priority, for example Epics. In that case disable the select widget
@@ -570,8 +542,10 @@ class IssueDetailsWidget(Vertical):
             self._work_item_is_flagged = None
             self._issue_supports_flagging = True
             self.work_item_flag_widget.show = False
+            self.time_tracking_container.remove_children()
+            self.dynamic_fields_widgets_container.remove_children()
 
-    def _setup_time_tracking(self, time_tracking_data: TimeTracking) -> None:
+    def _setup_time_tracking(self, time_tracking_data: TimeTracking | None = None) -> None:
         self.time_tracking_container.remove_children(TimeTrackingWidget)
 
         if not time_tracking_data:
@@ -722,6 +696,7 @@ class IssueDetailsWidget(Vertical):
             self.notify('Nothing to update.', title='Update Work Item')
             return
 
+        self.show_loading()
         # attempt to update the issue
         application = cast('JiraApp', self.app)  # type: ignore[name-defined] # noqa: F821
         if payload:
@@ -769,6 +744,15 @@ class IssueDetailsWidget(Vertical):
         if issue_was_updated:
             # fetch the issue again to retrieve the latest changes and update the form
             await self._refresh_work_item_details()
+            self.post_message(
+                self.UpdateRecentHistory(
+                    self.issue.key,
+                    self.issue.issue_type.name if self.issue.issue_type else '',
+                    self.issue.status.name if self.issue.status else '',
+                    self.issue.summary,
+                )
+            )
+        self.hide_loading()
 
     @staticmethod
     def _extract_editable_and_required_fields(work_item: JiraIssue) -> dict:
@@ -915,19 +899,12 @@ class IssueDetailsWidget(Vertical):
         self.reporter_selector.update_enabled = editable_fields.get('reporter')
 
         # set the value of the form fields based on the work item's data
-        if work_item.resolution_date:
-            self.issue_resolution_date_field.value = datetime.strftime(
-                work_item.resolution_date, '%Y-%m-%d %H:%M'
-            )
+        self.issue_last_update_date_field.value = work_item.updated_on
+        self.issue_created_date_field.value = work_item.created_on
+        self.issue_resolution_date_field.value = work_item.resolved_on
         if work_item.resolution:
             self.issue_resolution_field.value = work_item.resolution
-        if work_item.updated:
-            self.issue_last_update_date_field.value = datetime.strftime(
-                work_item.updated, '%Y-%m-%d %H:%M'
-            )
-
-        self.issue_created_date_field.value = datetime.strftime(work_item.created, '%Y-%m-%d %H:%M')
-        self.issue_key_field.value = self._work_item_key
+        self.issue_key_field.value = self._work_item_key or ''
         self.project_id_field.value = f'({work_item.project.key}) {work_item.project.name}'
         self.issue_type_field.value = work_item.work_item_type_name
         # set the value of the parent field and determine if it can be edited
@@ -962,10 +939,9 @@ class IssueDetailsWidget(Vertical):
     async def _add_dynamic_widgets(self, work_item: JiraIssue) -> None:
         """Builds and mounts a list of (dynamic) widgets to support updating (some) system and custom field types
 
-        This method sorts the dynamic widgets before mounting them so `ADFTextAreaWidget` instances appear last and
-        `MultiUserPickerWidget` instances appear first. This ensures that the autocomplete feature for multi-user
-        picker widgets works well in the UI and that `Textarea` fields with rendered Markdown are displayed at the
-        bottom.
+        This method sorts the dynamic widgets before mounting them so `MultiUserPickerWidget` instances appear
+        first. This ensures that the autocomplete feature for multi-user picker widgets works well in the UI and that
+        `Textarea` fields with rendered Markdown are displayed at the bottom.
 
         Args:
             work_item: the work item.
@@ -981,19 +957,16 @@ class IssueDetailsWidget(Vertical):
             work_item,
             ignore_filter_ids=ignore_filter_ids,
         ):
-            adf_textarea_widgets: list[ADFTextAreaWidget] = []
             user_picker_widgets: list[MultiUserPickerWidget | SingleUserPickerWidget] = []
             other_widgets = []
             for dynamic_widget in dynamic_widgets:
-                if isinstance(dynamic_widget, ADFTextAreaWidget):
-                    adf_textarea_widgets.append(dynamic_widget)
-                elif isinstance(dynamic_widget, MultiUserPickerWidget) or isinstance(
+                if isinstance(dynamic_widget, MultiUserPickerWidget) or isinstance(
                     dynamic_widget, SingleUserPickerWidget
                 ):
                     user_picker_widgets.append(dynamic_widget)
                 else:
                     other_widgets.append(dynamic_widget)
-            sorted_widgets = user_picker_widgets + other_widgets + adf_textarea_widgets
+            sorted_widgets = user_picker_widgets + other_widgets
             # mount the dynamic widgets
             await self.dynamic_fields_widgets_container.mount(*sorted_widgets)
             # mount autocomplete widgets for the dynamic widgets that require them
@@ -1026,5 +999,5 @@ class IssueDetailsWidget(Vertical):
             self.notify(
                 'Unable to flag the work item. Missing fields configuration',
                 severity='error',
-                title='Flag Work Item',
+                title='Flagging not supported',
             )

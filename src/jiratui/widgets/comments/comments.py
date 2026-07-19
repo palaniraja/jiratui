@@ -1,3 +1,5 @@
+"""Widgets for listing the comments associated to a work item and for deleting comments."""
+
 from dataclasses import dataclass
 from datetime import datetime
 from typing import cast
@@ -7,14 +9,17 @@ from textual.binding import Binding
 from textual.containers import HorizontalGroup, VerticalScroll
 from textual.message import Message
 from textual.reactive import Reactive, reactive
-from textual.widgets import Collapsible, Link, Markdown, Rule, Static
+from textual.widgets import Collapsible, Link, Rule, Static
 
 from jiratui.api_controller.controller import APIControllerResponse
 from jiratui.config import CONFIGURATION
 from jiratui.models import IssueComment
 from jiratui.utils.urls import build_external_url_for_comment
 from jiratui.widgets.comments.add import AddCommentScreen
-from jiratui.widgets.confirmation_screen import ConfirmationScreen
+from jiratui.widgets.commons.adf import ReadOnlyADFMarkdownTextAreaWidget
+from jiratui.widgets.commons.factory_utils import build_read_only_rich_text_widget
+from jiratui.widgets.commons.widgets import ReadOnlyPlainTextTextAreaWidget
+from jiratui.widgets.screens.confirmation import ConfirmationScreen
 
 
 @dataclass
@@ -26,14 +31,19 @@ class WorkItemComments:
 
 
 class CommentCollapsible(Collapsible):
-    """A collapsible to show a comment associated to a work item."""
+    """A collapsible to show a comment associated to a work item.
+
+    **See Also**:
+    - [Use Case: Delete Comment](#use-case-delete-comment)
+    """
 
     BINDINGS = [
         Binding(
             key='d',
             action='delete_comment',
-            description='Delete Comment',
+            description='\uf014',
             key_display='d',
+            tooltip='Delete comment',
         ),
     ]
 
@@ -60,6 +70,13 @@ class CommentCollapsible(Collapsible):
         )
 
     def handle_delete_choice(self, result: bool) -> None:
+        """Posts a [CommentCollapsible.Deleted](#jiratui.widgets.comments.comments.CommentCollapsible.Deleted)
+        to delete a comment.
+
+        Args:
+            result: if True then the message to delete the comment is posted. Otherwise nothing is done.
+        """
+
         if result:
             self.post_message(self.Deleted(self._work_item_key, self._comment_id))
 
@@ -72,8 +89,12 @@ class IssueCommentsWidget(VerticalScroll):
     - opening the modal screen that allows users to write comments.
     - processing the result from the modal screen and adding the comment to the work item via the API.
     - deleting comments from the work item via the API when the message
-    `jiratui.widgets.comments.comments.CommentCollapsible.Deleted` is posted.
+    [CommentCollapsible.Deleted](#jiratui.widgets.comments.comments.CommentCollapsible.Deleted) is posted.
     - updating the list of comments when a comment is deleted.
+
+    **See Also**:
+    - [Use Case: Add Comment](#use-case-add-comment)
+    - [Architecture](#architecture-work-item-comments-classes)
     """
 
     HELP = 'See Comments section in the help'
@@ -85,6 +106,7 @@ class IssueCommentsWidget(VerticalScroll):
             action='add_comment',
             description='New Comment',
             key_display='n',
+            tooltip='Add new comment',
         )
     ]
 
@@ -106,7 +128,16 @@ class IssueCommentsWidget(VerticalScroll):
             )
 
     def on_comment_collapsible_deleted(self, message: CommentCollapsible.Deleted) -> None:
-        """Schedules a task to delete a comment."""
+        """Schedules a task to delete a comment.
+
+        Args:
+            message: the [CommentCollapsible.Deleted](#jiratui.widgets.comments.comments.CommentCollapsible.Deleted)
+            message containing the id of the comment to be deleted.
+
+        Returns:
+            None
+        """
+
         self.run_worker(self._delete_comment(message.work_item_key, message.comment_id))
         message.stop()  # no need to propagate the message
 
@@ -144,7 +175,11 @@ class IssueCommentsWidget(VerticalScroll):
         if self._work_item_key:
             self.app.push_screen(AddCommentScreen(self._work_item_key), self._save_comment)
         else:
-            self.notify('Select a work item before attempting to add a comment.', title='Comments')
+            self.notify(
+                'Select a work item before attempting to add a comment.',
+                title='No item selected',
+                severity='warning',
+            )
 
     def _save_comment(self, content: str) -> None:
         if content and content.strip():
@@ -183,22 +218,22 @@ class IssueCommentsWidget(VerticalScroll):
     def watch_comments(self, data: WorkItemComments | None) -> None:
         self.remove_children()
         self._work_item_key = data.work_item_key if data else None
-        if data and data.comments:
+        if data and (comments_list := data.comments):
             comment: IssueComment
             elements: list[CommentCollapsible] = []
-            data.comments.sort(
+            comments_list.sort(
                 key=lambda x: x.updated if x.updated else datetime.today().date(), reverse=True
             )
-            comment_text: Markdown | Static
-            for comment in data.comments:
-                if content := comment.get_body():
-                    comment_text = Markdown(content)
+            widget: ReadOnlyADFMarkdownTextAreaWidget | ReadOnlyPlainTextTextAreaWidget | Static
+            for comment in comments_list:
+                if comment.rich_text_value_is_empty(comment.body):  # type:ignore[arg-type]
+                    widget = Static('There is no "Comment" set.', classes='tip')
                 else:
-                    comment_text = Static(
-                        Text(
-                            'Unable to display the comment. Open the link above to view it.',
-                            style='bold orange',
-                        )
+                    widget = build_read_only_rich_text_widget(
+                        jira_field_key='comment',
+                        field_name='comment',
+                        required=False,
+                        content=comment.body,
                     )
 
                 url = (
@@ -217,7 +252,7 @@ class IssueCommentsWidget(VerticalScroll):
                     CommentCollapsible(
                         hg,
                         Rule(classes='rule-horizontal-compact-70'),
-                        comment_text,
+                        widget,
                         title=Text(comment.short_metadata()),
                         work_item_key=self._work_item_key,
                         comment_id=comment.id,

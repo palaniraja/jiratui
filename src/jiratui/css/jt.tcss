@@ -143,11 +143,6 @@ IssueCommentsWidget {
     margin: 1 0 0 0;
 }
 
-IssueDescriptionWidget {
-    background: transparent;
-    margin: 0 0;
-}
-
 /*  Work Item Details */
 
 #issue-details-form {
@@ -163,8 +158,6 @@ IssueDescriptionWidget {
    grid-size: 2;
    align: left middle;
 }
-
-
 
 .create-update-field-widget {
     box_sizing: content-box;
@@ -184,10 +177,10 @@ IssueDescriptionWidget {
         width: 15;
     }
     &.summary {
-        width: 95%;
+        width: 100%;
     }
     &.parent-key {
-        width: 20;
+        width: 15;
     }
     &.numeric {
         width: 80%;
@@ -288,11 +281,11 @@ CustomTitle > Rule.-horizontal {
     padding: 0 1;
 }
 
-ActiveSprintCheckbox {
+.input-checkbox {
     box_sizing: content-box;
     height: 1;
     border: round $primary-lighten-3;
-    width: 100%;
+    width: auto;
     margin: 0 0;
     padding: 0 0;
     background: $background;
@@ -410,20 +403,61 @@ ConfirmDeleteItemScreen > Vertical {
 
 /* Work Item (read-only) Details Screen */
 
-WorkItemReadOnlyDetailsScreen {
+WorkItemQuickViewScreen {
     align: center middle;
     background: $background 80%;
 }
 
-WorkItemReadOnlyDetailsScreen > VerticalScroll {
-    width: 70%;
+WorkItemQuickViewScreen > VerticalScroll {
+    width: 80%;
     height: 85%;
     border: round $foreground;
     padding: 0 1;
+    scrollbar-size-vertical: 1;
 }
 
 #work-item-readonly-details-dt {
     background: transparent;
+}
+
+/* Recent History Screen */
+
+HistoryScreen {
+    align: center middle;
+    background: $background 80%;
+}
+
+HistoryScreen > VerticalScroll {
+    width: 60%;
+    height: 70%;
+    border: round $foreground;
+    padding: 0 1;
+    scrollbar-size-vertical: 1;
+}
+
+.recent-history-table {
+    background: transparent;
+    border: round $primary-lighten-3;
+}
+
+/* Go-To Screen */
+
+GotToScreen {
+    align: center middle;
+    background: $background 80%;
+}
+
+GotToScreen > VerticalScroll {
+    width: 60%;
+    height: 70%;
+    border: round $foreground;
+    padding: 0 1;
+    scrollbar-size-vertical: 1;
+}
+
+.go-to-items-table {
+    background: transparent;
+    border: round $primary-lighten-3;
 }
 
 /* New Comment Screen */
@@ -602,12 +636,12 @@ LinkedWorkItemInputWidget {
 
 /* ---------------------------------------- Create Work Item Screen - BEGIN ---------------------------------------- */
 
-CreateWorkItemProjectSelectionInput {
+WorkItemProjectSelectionField {
     border: round $accent;
     padding: 0 1;
 }
 
-CreateWorkItemIssueTypeSelectionInput {
+WorkItemTypeSelectionField {
     border: round $accent;
     padding: 0 1;
 }
@@ -654,7 +688,10 @@ CreateWorkItemIssueTypeSelectionInput {
 
 .create-work-item-generic-selector {
     border: round $primary-lighten-3;
+    width: 100%;
+    margin: 0 0;
     padding: 0 1;
+    background: $background;
     &.required {
         border: round $accent;
     }
@@ -673,8 +710,29 @@ CreateWorkItemIssueTypeSelectionInput {
     }
 }
 
-#add-work-item-form {
-    width: 100%;
+.add-work-item-form {
+    box_sizing: border-box;
+
+    margin: 0 0;
+    padding: 0 0;
+    scrollbar-size-vertical: 1;
+}
+.add-work-item-form-textarea-fields {
+    box_sizing: border-box;
+
+    margin: 0 0;
+    padding: 0 0;
+    scrollbar-size-vertical: 1;
+}
+.add-work-item-buttons {
+    height: auto;
+}
+
+.create-work-item-textarea-field-pane {
+    box_sizing: content-box;
+    margin: 0 0;
+    padding: 0 0;
+    height: 1fr;
 }
 
 AddWorkItemScreen {
@@ -682,11 +740,14 @@ AddWorkItemScreen {
     background: $background 80%;
 }
 AddWorkItemScreen > Vertical {
-    width: 70%;
+    width: 95%;
     height: auto;
     border: round $foreground;
     padding: 0 1;
     & > Static {
+        margin-top: 1;
+    }
+    & > Rule {
         margin-top: 1;
     }
 }
@@ -697,6 +758,7 @@ AddWorkItemScreen > Vertical {
     box_sizing: content-box;
     border-top: blank $surface-lighten-1;
     border-bottom: blank $surface-lighten-1;
+    margin: 0 0;
 }
 #add-work-item-button-quit {
     width: 20%;
@@ -704,10 +766,12 @@ AddWorkItemScreen > Vertical {
     box_sizing: content-box;
     border-top: blank $surface-lighten-1;
     border-bottom: blank $surface-lighten-1;
+    margin: 0 0;
 }
 
+/* a grid for the layout of the static fields in the form that creates work items */
 .add-work-item-fields-grid {
-    grid-size: 2 3;
+    grid-size: 2 4;
     grid-columns: 50% 50%;
 }
 
@@ -718,9 +782,9 @@ AddWorkItemScreen > Vertical {
 }
 
 .create-work-item-description {
-    box_sizing: content-box;
-    height: 20%;
-    width: 80%;
+    box_sizing: border-box;
+    height: 100%;
+    width: 100%;
     border: round $primary-lighten-3;
     margin: 0 0;
     padding: 0 1;
@@ -735,10 +799,6 @@ AddWorkItemScreen > Vertical {
 
 #create-additional-fields {
     scrollbar-size-vertical: 1;
-}
-
-.create-work-item-tip {
-    color: $text-muted;
 }
 
 /* ---------------------------------------- Create Work Item Screen - END ---------------------------------------- */
@@ -956,12 +1016,80 @@ JQLEditorScreen > Vertical {
     border: round $primary-lighten-3;
     margin: 0 0 1 0;
     width: 100%;
+    scrollbar-size-vertical: 1;
     &:focus {
         border: round $accent-lighten-3;
     }
 }
 
 /* Work Item Information (description, summary and custom fields) */
+
+.textarea-collapsible {
+    border: round $secondary-lighten-3;
+    background: transparent;
+    padding-bottom: 0;
+    & > Contents {
+        padding: 1 0 0 3;
+    }
+    &.required {
+        border: round $accent;
+    }
+}
+
+DisplayTextContentScreen {
+    align: center middle;
+    background: $background 80%;
+}
+
+DisplayTextContentScreen > MarkdownViewer {
+    width: 80%;
+    height: 95%;
+    border: round $foreground;
+    background: $background 70%;
+    padding: 0 1;
+    border-title-align: center;
+    scrollbar-size-vertical: 1;
+    margin-top: 1;
+}
+
+.work-item-info-tabs-container {
+    scrollbar-size-vertical: 1;
+}
+
+EditTextContentScreen {
+    align: center middle;
+    background: $background 80%;
+}
+EditTextContentScreen > Vertical {
+    width: 80%;
+    height: 80%;
+    border: round $foreground;
+    background: $background;
+    padding: 0 1;
+    & > TextArea {
+        margin-top: 1;
+        scrollbar-size-vertical: 1;
+        border: round $primary;
+        background: transparent;
+    }
+    & > ItemGrid {
+        margin-top: 1;
+    }
+}
+
+.edit-grid-buttons {
+    grid-size: 2 1;
+    grid-columns: 50% 50%;
+    align: center middle;
+}
+
+.save-cancel-buttons {
+    width: 20%;
+    padding: 0 0;
+    box_sizing: content-box;
+    border-top: blank $surface-lighten-1;
+    border-bottom: blank $surface-lighten-1;
+}
 
 #work-item-info-loading-container {
     align: center middle;
@@ -970,25 +1098,25 @@ JQLEditorScreen > Vertical {
     display: none;
 }
 
-#work-item-info-description-scroll-container {
-    border: round $secondary-lighten-3;
-    padding: 0 0 0 0;
-    scrollbar-size-vertical: 1;
+#work-item-details-loading-container {
+    align: center middle;
+    height: 100%;
+    width: 100%;
+    display: none;
 }
 
-#work-item-info-extra-scroll-container {
-    border: round $secondary;
-    scrollbar-size-vertical: 1;
+#main-screen-loading-container {
+    align: center middle;
+    height: 8%;
+    width: 100%;
+    display: none;
+    border: solid $secondary-lighten-3;
+    padding: 0;
+    background: transparent;
 }
 
 .summary-description-container {
     height: auto;
-    margin: 0 0;
-    padding: 0 0;
-}
-
-.work-item-info-custom-field-textarea {
-    border-top: solid $secondary-lighten-3;
     margin: 0 0;
     padding: 0 0;
 }
@@ -1256,6 +1384,31 @@ UsersAutoComplete {
         constrain: none inside;
         background: $primary-muted;     /* The background color of the dropdown */
         color: $text-primary;           /* The color of the text */
+        border-left: wide $success;     /* The color of the left border */
+    }
+
+    /* Customize the matching substring highlighting */
+    & .autocomplete--highlight-match {
+        color: $text-accent;
+        text-style: bold;
+    }
+
+    /* Customize the text the cursor is over */
+    & .option-list--option-highlighted {
+        color: $text-success;
+        background: $error 50%;  /* 50% opacity, blending into background */
+        text-style: italic;
+    }
+}
+
+WorkItemKeyAutoComplete {
+    /* Customize the dropdown */
+    & AutoCompleteList {
+        max-height: 10;                 /* The number of lines before scrollbars appear */
+        constrain: none inside;
+        background: $primary-muted;     /* The background color of the dropdown */
+        color: $text-primary;           /* The color of the text */
+        border-left: wide $success;     /* The color of the left border */
     }
 
     /* Customize the matching substring highlighting */
@@ -1287,4 +1440,12 @@ MultiSelectWidget {
     &:focus {
         border: round $accent-lighten-3;
     }
+}
+
+.message-tip {
+    color: $text-muted;
+}
+
+.time-tracking-container {
+    height: auto;
 }

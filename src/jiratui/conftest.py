@@ -4,7 +4,7 @@ from unittest.mock import MagicMock, Mock
 from pydantic import SecretStr
 import pytest
 
-from jiratui.api.api import JiraAPI, JiraAPIv2, JiraDataCenterAPI
+from jiratui.api.api import JiraAPI, JiraAPIv2, JiraDataCenterAPI, JiraSoftwareCloudAPI
 from jiratui.api_controller.controller import APIController
 from jiratui.app import JiraApp
 from jiratui.config import ApplicationConfiguration
@@ -18,7 +18,9 @@ from jiratui.models import (
     JiraSprint,
     JiraUser,
     JiraWorklog,
+    LinkIssueType,
     Project,
+    TimeTracking,
     WorkItemsSearchOrderBy,
 )
 
@@ -44,6 +46,7 @@ def config_for_testing() -> ApplicationConfiguration:
         on_start_up_only_fetch_projects=False,
         log_file='',  # empty filename disables logging to a text file
         log_level='ERROR',
+        enable_logging=False,
         ssl=None,
         search_on_startup=False,
         enable_updating_additional_fields=False,
@@ -51,6 +54,8 @@ def config_for_testing() -> ApplicationConfiguration:
         enable_creating_additional_fields=False,
         create_additional_fields_ignore_ids=None,
         fetch_comments_on_delete=False,
+        show_keybinding_hints=False,
+        enable_goto=False,
     )
     return config_mock
 
@@ -75,11 +80,14 @@ def config_for_testing_jira_dc() -> ApplicationConfiguration:
         on_start_up_only_fetch_projects=False,
         log_file='',  # empty filename disables logging to a text file
         log_level='ERROR',
+        enable_logging=False,
         ssl=None,
         enable_updating_additional_fields=False,
         update_additional_fields_ignore_ids=None,
         enable_creating_additional_fields=False,
         create_additional_fields_ignore_ids=None,
+        show_keybinding_hints=False,
+        enable_goto=False,
     )
     return config_mock
 
@@ -104,12 +112,15 @@ def jira_api_controller() -> APIController:
         on_start_up_only_fetch_projects=False,
         log_file='',
         log_level='ERROR',
+        enable_logging=False,
         search_issues_default_day_interval=15,
         ssl=None,
         enable_updating_additional_fields=False,
         update_additional_fields_ignore_ids=None,
         enable_creating_additional_fields=False,
         create_additional_fields_ignore_ids=None,
+        show_keybinding_hints=False,
+        enable_goto=False,
     )
     return APIController(config_mock)
 
@@ -134,12 +145,15 @@ def jira_api_controller_for_jira_dc() -> APIController:
         on_start_up_only_fetch_projects=False,
         log_file='',
         log_level='ERROR',
+        enable_logging=False,
         search_issues_default_day_interval=15,
         ssl=None,
         enable_updating_additional_fields=False,
         update_additional_fields_ignore_ids=None,
         enable_creating_additional_fields=False,
         create_additional_fields_ignore_ids=None,
+        show_keybinding_hints=False,
+        enable_goto=False,
     )
     return APIController(config_mock)
 
@@ -164,6 +178,7 @@ def app() -> JiraApp:
         on_start_up_only_fetch_projects=False,
         log_file='',
         log_level='ERROR',
+        enable_logging=False,
         theme=None,
         search_results_page_filtering_enabled=False,
         ssl=None,
@@ -173,6 +188,10 @@ def app() -> JiraApp:
         update_additional_fields_ignore_ids=None,
         enable_creating_additional_fields=False,
         create_additional_fields_ignore_ids=None,
+        styling=None,
+        show_keybinding_hints=False,
+        enable_recent_history=False,
+        enable_goto=False,
     )
     app = JiraApp(config_mock)
     app.api = APIController(config_mock)
@@ -199,18 +218,23 @@ def issue_types() -> list[IssueType]:
 
 
 @pytest.fixture
-def jira_api(config_for_testing) -> JiraAPI:
+def jira_api(config_for_testing: ApplicationConfiguration) -> JiraAPI:
     return JiraAPI('https://foo.bar', 'foo', 'bar', config_for_testing)
 
 
 @pytest.fixture
-def jira_api_v2(config_for_testing) -> JiraAPIv2:
+def jira_api_v2(config_for_testing: ApplicationConfiguration) -> JiraAPIv2:
     return JiraAPIv2('https://foo.bar', 'foo', 'bar', config_for_testing)
 
 
 @pytest.fixture
-def jira_api_dc(config_for_testing_jira_dc) -> JiraDataCenterAPI:
+def jira_api_dc(config_for_testing_jira_dc: ApplicationConfiguration) -> JiraDataCenterAPI:
     return JiraDataCenterAPI('https://foo.bar', 'foo', 'bar', config_for_testing_jira_dc)
+
+
+@pytest.fixture
+def jira_api_software_cloud(config_for_testing: ApplicationConfiguration) -> JiraSoftwareCloudAPI:
+    return JiraSoftwareCloudAPI('https://foo.bar', 'foo', 'bar', config_for_testing)
 
 
 @pytest.fixture
@@ -393,6 +417,14 @@ def jira_issues() -> list[JiraIssue]:
                     ),
                 ),
             ],
+            time_tracking=TimeTracking(
+                time_spent='1m',
+                time_spent_seconds=60,
+                remaining_estimate='1h',
+                remaining_estimate_seconds=3600,
+                original_estimate_seconds=86400,
+                original_estimate='1d',
+            ),
         ),
     ]
 
@@ -561,5 +593,23 @@ def jira_issues_with_components_field() -> list[JiraIssue]:
                 }
             },
             components=[JiraIssueComponent(id='2', name='Option 2')],
+        ),
+    ]
+
+
+@pytest.fixture
+def link_issue_types() -> list[LinkIssueType]:
+    return [
+        LinkIssueType(
+            id='1',
+            name='Link Issue Type A',
+            inward='https://foo.bar/in',
+            outward='https://foo.bar/out',
+        ),
+        LinkIssueType(
+            id='2',
+            name='Link Issue Type B',
+            inward='https://foo.bar/in',
+            outward='https://foo.bar/out',
         ),
     ]

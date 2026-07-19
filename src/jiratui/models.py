@@ -1,3 +1,14 @@
+"""These are classes that model different types of JiraAPI resources that the application uses for implementing the
+different use cases.
+
+```{important}
+The attributes in these classes **may not** reflect the complete resource models supported by the Jira API. Classes only
+model the relevant attributes required y all the use cases supported by JiraTUI. These models can be extended or
+modified based on the needs of new or updated use cases. The design principle is to keep them as light as possible to
+avoid fetching unnecessary data from the API.
+```
+"""
+
 import dataclasses
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -5,8 +16,6 @@ from decimal import Decimal
 import enum
 from enum import Enum
 from typing import Any
-
-from jiratui.utils.adf2md.adf2md import adf2md
 
 
 def custom_as_dict_factory(data) -> dict:
@@ -55,15 +64,24 @@ class JiraWorkItemFields(Enum):
     LABELS = 'labels'
     DUE_DATE = 'duedate'
     COMPONENTS = 'components'
+    ENVIRONMENT = 'environment'
 
 
 class WorkItemsSearchOrderBy(enum.Enum):
+    """Different modes to sort search results when searching for work items."""
+
     CREATED_ASC = 'created asc'
+    """Sort the work items by creation date in ascending order."""
     CREATED_DESC = 'created desc'
+    """Sort the work items by creation date in descending order."""
     PRIORITY_ASC = 'priority asc'
+    """Sort the work items by priority in ascending order."""
     PRIORITY_DESC = 'priority desc'
+    """Sort the work items by priority in descending order."""
     KEY_ASC = 'key asc'
+    """Sort the work items by key in ascending order."""
     KEY_DESC = 'key desc'
+    """Sort the work items by key in descending order."""
 
     @classmethod
     def to_choices(cls):
@@ -76,6 +94,8 @@ class CustomFieldTypes(enum.Enum):
 
 @dataclass
 class BaseModel:
+    """A base model that provides serialization and deserialization of methods."""
+
     def as_dict(self) -> dict:
         """Dumps dataclass into dictionary.
 
@@ -95,6 +115,8 @@ class BaseModel:
 
 @dataclass
 class Project(BaseModel):
+    """A Jira project."""
+
     id: str
     name: str
     key: str
@@ -112,6 +134,8 @@ class JiraIssueField(BaseModel):
 
 @dataclass
 class IssueStatus(BaseModel):
+    """The status of a work item."""
+
     id: str
     name: str
     description: str | None = None
@@ -119,15 +143,20 @@ class IssueStatus(BaseModel):
 
 @dataclass
 class IssueType(BaseModel):
+    """The type of work item."""
+
     id: str
     name: str
     hierarchy_level: int | None = None
     """Hierarchy level of the issue type."""
     scope_project: Project | None = None
+    """The [Project](#jiratui.models.Project) that serves as scope of this type of work items."""
 
 
 @dataclass
 class JiraUser(BaseModel):
+    """A user who can log in to Jira."""
+
     account_id: str
     active: bool
     display_name: str
@@ -148,17 +177,23 @@ class JiraUser(BaseModel):
 
 @dataclass
 class IssuePriority(BaseModel):
+    """The priority of work item."""
+
     id: str
     name: str
 
 
 @dataclass
 class IssueComment(BaseModel):
+    """A comment associated to a work item."""
+
     id: str
     author: JiraUser
+    """The [JiraUser](#jiratui.models.JiraUser) author of the comment."""
     created: datetime | None = None
     updated: datetime | None = None
     update_author: JiraUser | None = None
+    """The [JiraUser](#jiratui.models.JiraUser) that last updated the comment."""
     body: dict | str | None = None
 
     def short_metadata(self) -> str:
@@ -184,27 +219,36 @@ class IssueComment(BaseModel):
             return datetime.strftime(self.updated, '%Y-%m-%d %H:%M')
         return ''
 
-    def get_body(self) -> str:
-        if not self.body:
-            return ''
-        if isinstance(self.body, str):
-            return self.body.strip()
-        try:
-            return adf2md(self.body)
-        except Exception:
-            return ''
+    @staticmethod
+    def rich_text_value_is_empty(value: dict | None) -> bool:
+        from jiratui.config import CONFIGURATION
+
+        if CONFIGURATION.get().cloud and CONFIGURATION.get().jira_api_version == 3:
+            if not value:
+                return True
+            if isinstance(value, dict):
+                if value.get('content', []):
+                    return False
+                return True
+            return False
+        return not value
 
 
 @dataclass
 class RelatedJiraIssue(BaseModel):
+    """A work item that is related to another one via a link."""
+
     id: str
     key: str
     summary: str
     status: IssueStatus
+    """The [IssueStatus](#jiratui.models.IssueStatus) of the work item."""
     issue_type: IssueType
+    """The [IssueType](#jiratui.models.IssueType) of the work item."""
     link_type: str = ''
     relation_type: str = ''  # outward/inward
     priority: IssuePriority | None = None
+    """The [IssuePriority](#jiratui.models.IssuePriority) of the work item."""
 
     def short_title(self) -> str:
         return f'{self.key} - {self.summary}'
@@ -242,6 +286,7 @@ class Attachment(BaseModel):
     size: int
     created: datetime | None = None
     author: JiraUser | None = None
+    """The [JiraUser](#jiratui.models.JiraUser) author of this attachment."""
 
     @property
     def created_date(self) -> str:
@@ -272,6 +317,8 @@ class Attachment(BaseModel):
 
 @dataclass
 class JiraSprint(BaseModel):
+    """The sprint of a work item."""
+
     id: str
     name: str
     active: bool
@@ -303,24 +350,34 @@ class JiraIssueComponent(BaseModel):
 class JiraIssue(JiraBaseIssue):
     summary: str
     status: IssueStatus
+    """The [IssueStatus](#jiratui.models.IssueStatus) of the work item."""
     project: Project | None = None
+    """The [Project](#jiratui.models.Project) of the work item."""
     created: datetime | None = None
     updated: datetime | None = None
     due_date: date | None = None
     reporter: JiraUser | None = None
+    """The [JiraUser](#jiratui.models.JiraUser) that reported the work item."""
     issue_type: IssueType | None = None
+    """The [IssueType](#jiratui.models.IssueType) of the work item."""
     resolution_date: datetime | None = None
     resolution: str | None = None
     description: dict | str | None = None
     priority: IssuePriority | None = None
+    """The [IssuePriority](#jiratui.models.IssuePriority) of the work item."""
     assignee: JiraUser | None = None
+    """The [JiraUser](#jiratui.models.JiraUser) that is assigned to the work item."""
     comments: list[IssueComment] | None = None
+    """The list of [IssueComment](#jiratui.models.IssueComment) of the work item."""
     related_issues: list[RelatedJiraIssue] | None = None
+    """The list of [RelatedJiraIssue](#jiratui.models.RelatedJiraIssue) of the work item."""
     parent_issue_key: str | None = None
     time_tracking: TimeTracking | None = None
     labels: list[str] | None = None
     attachments: list[Attachment] | None = None
+    """The list of files [Attachment](#jiratui.models.Attachment) of the work item."""
     sprint: JiraSprint | None = None
+    """The [JiraSprint](#jiratui.models.JiraSprint) of the work item."""
     edit_meta: dict | None = None
     """a dictionary with the issue's edit metadata"""
     custom_fields: dict[str, Any] | None = None
@@ -328,9 +385,11 @@ class JiraIssue(JiraBaseIssue):
     issue's edit metadata"""
     additional_fields: dict[str, Any] | None = None
     """These are fields that are not custom but whose values are not stored in a specific field; like the ones
-    above. These fields have a key without the prefix 'custom_' and, are rendered dynamically in the UI's update
+    above. These fields have a key without the prefix `custom_` and, are rendered dynamically in the UI's update
     form."""
     components: list[JiraIssueComponent] | None = None
+    """The list of [JiraIssueComponent](#jiratui.models.JiraIssueComponent) of the work item."""
+    environment: str | None = None
 
     def short_title(self) -> str:
         return f'{self.key.strip()} - {self.summary.strip()}'
@@ -406,6 +465,12 @@ class JiraIssue(JiraBaseIssue):
     def created_on(self) -> str:
         if self.created:
             return datetime.strftime(self.created, '%Y-%m-%d %H:%M')
+        return ''
+
+    @property
+    def updated_on(self) -> str:
+        if self.updated:
+            return datetime.strftime(self.updated, '%Y-%m-%d %H:%M')
         return ''
 
     @property
@@ -485,15 +550,19 @@ class JiraIssue(JiraBaseIssue):
             return {}
         return self.additional_fields
 
-    def get_description(self) -> str:
-        if not self.description:
-            return ''
-        if isinstance(self.description, str):
-            return self.description.strip()
-        try:
-            return adf2md(self.description)
-        except Exception:
-            return ''
+    @staticmethod
+    def rich_text_value_is_empty(value: dict | None) -> bool:
+        from jiratui.config import CONFIGURATION
+
+        if CONFIGURATION.get().cloud and CONFIGURATION.get().jira_api_version == 3:
+            if not value:
+                return True
+            if isinstance(value, dict):
+                if value.get('content', []):
+                    return False
+                return True
+            return False
+        return not value
 
     def __repr__(self) -> str:
         return f'id:{self.id} - key:{self.key}'
@@ -543,6 +612,8 @@ class JiraTimeTrackingConfiguration(BaseModel):
 
 @dataclass
 class JiraGlobalSettings(BaseModel):
+    """The global settings of the Jira server the application connects to."""
+
     attachments_enabled: bool
     issue_linking_enabled: bool
     subtasks_enabled: bool
@@ -576,6 +647,8 @@ class JiraGlobalSettings(BaseModel):
 
 @dataclass
 class JiraServerInfo(BaseModel):
+    """Information of the Jira server the application connects to."""
+
     base_url: str
     version: str
     build_number: int
@@ -631,18 +704,23 @@ class JiraServerInfo(BaseModel):
 
 @dataclass
 class JiraUserGroup(BaseModel):
+    """A Jira group of users."""
+
     id: str
     name: str
 
 
 @dataclass
 class JiraMyselfInfo(BaseModel):
+    """Information of the user connected to the Jira server used by the application."""
+
     account_type: str
     account_id: str
     active: bool
     display_name: str
     email: str | None = None
     groups: list[JiraUserGroup] | None = None
+    """A list of [JiraUserGroup](#jiratui.models.JiraUserGroup) describing the user groups a user belongs to."""
     username: str | None = (
         None  # Jira DC does not support accountId; instead it uses the username to identify users
     )
@@ -698,6 +776,8 @@ class IssueTransition(BaseModel):
 
 @dataclass
 class LinkIssueType(BaseModel):
+    """A type of link that relates 2 work items."""
+
     id: str
     name: str
     outward: str
@@ -752,9 +832,11 @@ class JiraWorklog(BaseModel):
                 return f'{self.author.display_user} logged {self.time_spent}'
         else:
             if local_dt:
-                return f'{self.author.display_user} logged {self.time_spent} on {datetime.strftime(local_dt, "%Y-%m-%d %H:%M")}'
+                return (
+                    f'Logged {self.time_spent} on {datetime.strftime(local_dt, "%Y-%m-%d %H:%M")}'
+                )
             else:
-                return f'{self.author.display_user} logged {self.time_spent}'
+                return f'Logged {self.time_spent}'
 
     def get_comment(self) -> str:
         """Gets the value of the worklog's comment.
@@ -770,14 +852,16 @@ class JiraWorklog(BaseModel):
         if isinstance(self.comment, str):
             return self.comment.strip()
         try:
-            return adf2md(self.comment)
+            from jiratui.utils.adf import convert_adf_to_markdown
+
+            return convert_adf_to_markdown(self.comment)
         except Exception:
             return ''
 
     def display_time_spent(self):
         return self.time_spent if self.time_spent else ''
 
-    def display_started(self):
+    def display_started(self) -> str:
         if self.started:
             local_dt = self.started.astimezone()
             return datetime.strftime(local_dt, '%Y-%m-%d %H:%M')
@@ -793,6 +877,12 @@ class JiraWorklog(BaseModel):
             return self.update_author.display_user
         return ''
 
+    def get_date_started(self) -> str:
+        if self.started:
+            local_dt = self.started.astimezone()
+            return datetime.strftime(local_dt, '%Y-%m-%d %H:%M')
+        return ''
+
 
 @dataclass
 class PaginatedJiraWorklog(BaseModel):
@@ -806,7 +896,8 @@ class PaginatedJiraWorklog(BaseModel):
 class JiraField(BaseModel):
     """Represents a Jira field as returned by the endpoint that retrieves fields.
 
-    See: https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-issue-fields/#api-rest-api-3-field-get
+    **See Also**:
+    - [api-rest-api-3-field-get](https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-issue-fields/#api-rest-api-3-field-get)
     """
 
     id: str
@@ -826,3 +917,56 @@ class JiraField(BaseModel):
 class JQLAutocompleteSuggestion(BaseModel):
     value: str | None = None
     display_name: str | None = None
+
+
+########################################
+# Models for the Jira Software Cloud API
+########################################
+
+
+class AgileBoardTypes(enum.Enum):
+    SCRUM = 'scrum'
+    KANBAN = 'kanban'
+    SIMPLE = 'simple'
+
+
+class AgileSprintState(enum.Enum):
+    FUTURE = 'future'
+    ACTIVE = 'active'
+    CLOSED = 'closed'
+
+
+@dataclass
+class AgileBoard(BaseModel):
+    """Board details as defined by
+    https://developer.atlassian.com/cloud/jira/software/rest/api-group-board/#api-rest-agile-1-0-board-boardid-sprint-get
+    """
+
+    id: int
+    name: str
+    board_type: AgileBoardTypes
+
+
+@dataclass
+class AgileSprint(BaseModel):
+    """Sprint details as defined by
+    https://developer.atlassian.com/cloud/jira/software/rest/api-group-board/#api-rest-agile-1-0-board-boardid-sprint-get
+
+    This model adds a property `origin_board_name` which is not part of the API response.
+    """
+
+    id: int
+    name: str
+    state: AgileSprintState
+    goal: str
+    origin_board_id: int | None = None
+    origin_board_name: str | None = None
+    start_date: datetime | None = None
+    end_date: datetime | None = None
+    complete_date: datetime | None = None
+
+    @property
+    def display_name(self) -> str:
+        if self.origin_board_name:
+            return f'({self.state.name}) {self.origin_board_name} - {self.name}'
+        return f'({self.state.name}) {self.name}'

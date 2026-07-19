@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 from io import BytesIO
 import json
+import os
 from typing import cast
 
 from textual import on
@@ -12,6 +13,7 @@ from textual.reactive import Reactive, reactive
 from textual.screen import ModalScreen
 from textual.widget import Widget
 from textual.widgets import DataTable, LoadingIndicator, Markdown, Static, TextArea
+from textual_image.widget import Image
 
 from jiratui.api_controller.controller import APIControllerResponse
 from jiratui.config import CONFIGURATION
@@ -23,7 +25,7 @@ from jiratui.utils.mime import (
 )
 from jiratui.utils.urls import build_external_url_for_attachment
 from jiratui.widgets.attachments.add import AddAttachmentScreen
-from jiratui.widgets.confirmation_screen import ConfirmationScreen
+from jiratui.widgets.screens.confirmation import ConfirmationScreen
 
 
 @dataclass
@@ -35,7 +37,14 @@ class WorkItemAttachments:
 
 
 class AttachmentsDataTable(DataTable):
-    """A data table to list the files attached to a work item."""
+    """A [DataTable](#textual.widgets.DataTable) to list the files attached to a work item.
+
+    The table is responsible for:
+    - Opening the file in the browser when the user presses `^o`.
+    - Opening a confirmation screen user presses `d` to delete an attachment and, posting the message
+    [AttachmentsDataTable.Deleted](#jiratui.widgets.attachments.attachments.AttachmentsDataTable.Deleted) to request a
+    handler to delete the attachment.
+    """
 
     BINDINGS = [
         Binding(
@@ -157,6 +166,7 @@ class AttachmentsDataTable(DataTable):
 
         if result:
             self.post_message(self.Deleted(self._work_item_key, self._selected_attachment_id))
+            self.notify('Deleting attachment...', title=self.NOTIFICATIONS_DEFAULT_TITLE)
 
 
 class IssueAttachmentsWidget(VerticalScroll):
@@ -172,6 +182,9 @@ class IssueAttachmentsWidget(VerticalScroll):
 
     The config variable `config.fetch_attachments_on_delete` controls whether the widget retrieves the attachments from
     the work item after an attachment is deleted.
+
+    **See Also**:
+    - [Architecture](#architecture-work-item-attachments-classes)
     """
 
     HELP = 'See Attachments section in the help'
@@ -282,8 +295,8 @@ class IssueAttachmentsWidget(VerticalScroll):
         else:
             self.notify(
                 'You need to select a work item before attempting to attach a file.',
-                title=self.NOTIFICATIONS_DEFAULT_TITLE,
-                severity='error',
+                title='No item selected',
+                severity='warning',
             )
 
     def upload_attachment(self, content: str) -> None:
@@ -300,13 +313,8 @@ class IssueAttachmentsWidget(VerticalScroll):
             self.notify('Uploading attachment...', title=self.NOTIFICATIONS_DEFAULT_TITLE)
             screen = cast('MainScreen', self.screen)  # type:ignore[name-defined] # noqa: F821
             response: APIControllerResponse = screen.api.add_attachment(self.issue_key, file_name)
-            if not response.success:
-                self.notify(
-                    f'Failed to attach the file: {response.error}',
-                    title=self.NOTIFICATIONS_DEFAULT_TITLE,
-                    severity='error',
-                )
-            else:
+            self._update_recently_used_path(file_name)
+            if response.success:
                 # update the list of attachments being displayed in the table
                 # avoid fetching the list from the API to avoid making a request; simple append the new attachment
                 current_attachments = self.attachments.attachments if self.attachments else []
@@ -315,13 +323,23 @@ class IssueAttachmentsWidget(VerticalScroll):
                     work_item_key=self.issue_key,
                     attachments=current_attachments + new_attachments,
                 )
+            else:
+                self.notify(
+                    f'{response.error}', title=self.NOTIFICATIONS_DEFAULT_TITLE, severity='error'
+                )
+
+    def _update_recently_used_path(self, filename: str) -> None:
+        application = cast('JiraApp', self.app)  # type:ignore[name-defined] # noqa: F821
+        application.session.recently_used_attachment_path = os.path.dirname(filename)
 
     def watch_attachments(self, data: WorkItemAttachments | None) -> None:
         """Updates the table that displays the attached files with new attachments."""
 
+        # reset the widget's data
         self.remove_children()
         self.issue_key = data.work_item_key if data else None
-        if data and data.attachments:
+
+        if self.issue_key and data and data.attachments:
             table = AttachmentsDataTable(self.issue_key)
             table.add_columns(*['File Name', 'Size (KB)', 'Added', 'Author', 'Type'])
             item: Attachment
@@ -340,7 +358,12 @@ class IssueAttachmentsWidget(VerticalScroll):
 
 
 class ViewAttachmentScreen(ModalScreen):
-    """A modal screen to display files attached to a work item."""
+    """A modal screen to display files attached to a work item.
+
+    The screen is responsible for:
+    - Requesting the Jira API to download a file using the attachment's id.
+    - Building a widget to display the contents of the file depending on the type of file.
+    """
 
     BINDINGS = [('escape', 'app.pop_screen', 'Close Image')]
     TITLE = 'Image'
@@ -436,7 +459,6 @@ class FileAttachmentWidget:
 
         if is_image(file_type) and _image_support_is_enabled():
             from PIL import UnidentifiedImageError
-            from textual_image.widget import Image
 
             try:
                 return Image(BytesIO(content))

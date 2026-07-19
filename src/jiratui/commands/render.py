@@ -1,3 +1,4 @@
+import json
 from typing import Any
 
 from rich.console import Console
@@ -5,7 +6,13 @@ from rich.rule import Rule
 from rich.table import Table
 from rich.text import Text
 
+from jiratui.config import CONFIGURATION
 from jiratui.models import IssueComment, JiraIssueSearchResponse, JiraUser, JiraUserGroup
+from jiratui.utils.adf import convert_adf_to_markdown
+
+
+def _adf_support_enabled() -> bool:
+    return CONFIGURATION.get().cloud and CONFIGURATION.get().jira_api_version == 3
 
 
 class Renderer:
@@ -78,8 +85,14 @@ class JiraIssueCommentRenderer(Renderer):
 
         comment_text = ''
         if content.body:
-            if not (comment_text := content.get_body()):
-                comment_text = 'Unable to display the comment.'
+            if _adf_support_enabled():
+                if not content.rich_text_value_is_empty(content.body):  # type:ignore[arg-type]
+                    try:
+                        comment_text = convert_adf_to_markdown(content.body)  # type:ignore[arg-type]
+                    except Exception:
+                        comment_text = 'Unable to display the comment.'
+            else:
+                comment_text = str(content.body)
 
         table = Table(title=f'Comment for Issue: {kwargs.get("issue_key")}')
         table.add_column('ID', style='cyan')
@@ -108,8 +121,14 @@ class JiraIssueCommentTextRenderer(Renderer):
             return
         comment_text = ''
         if content.body:
-            if not (comment_text := content.get_body()):
-                comment_text = 'Unable to display the comment.'
+            if _adf_support_enabled():
+                if not content.rich_text_value_is_empty(content.body):  # type:ignore[arg-type]
+                    try:
+                        comment_text = convert_adf_to_markdown(content.body)  # type:ignore[arg-type]
+                    except Exception:
+                        comment_text = 'Unable to display the comment.'
+            else:
+                comment_text = str(content.body)
         console.print(comment_text)
         console.print(Rule())
 
@@ -133,8 +152,15 @@ class JiraIssueCommentsRenderer(Renderer):
         for comment in content.get('comments', []):
             comment_text = ''
             if comment.body:
-                if not (comment_text := comment.get_body()):
-                    comment_text = 'Unable to display the comment.'
+                if _adf_support_enabled():
+                    if not comment.rich_text_value_is_empty(comment.body):
+                        try:
+                            comment_text = convert_adf_to_markdown(comment.body)
+                        except Exception:
+                            comment_text = 'Unable to display the comment.'
+                else:
+                    comment_text = comment.body
+
             table.add_row(
                 comment.id,
                 kwargs.get('issue_key'),
@@ -228,7 +254,36 @@ class JiraIssueMetadataRenderer(Renderer):
                 else '',
                 f'<CLI> issues update <ITEM-KEY> --status-id {transition.get("to_state").get("id")}',
             )
+        if field_metadata := content.get('field_edit_metadata', {}):
+            table = Table(
+                title=f'Edit metadata for field with ID: {field_metadata.get("field_id")}'
+            )
+            table.add_column('ID', style='magenta')
+            table.add_column('Edit Metadata', style='magenta')
+            table.add_row(
+                field_metadata.get('field_id'),
+                json.dumps(field_metadata.get('metadata', {})),
+            )
         console.print(table)
+
+
+class CreateMetadataRenderer(Renderer):
+    def render(self, console: Console, content: dict, **kwargs) -> None:
+        console.print(Rule())
+        if not content:
+            console.print(Text.assemble(('No issues to show', 'bold red')))
+            return
+        project_key = kwargs.get('project_key')
+        work_item_type_id = kwargs.get('work_item_type_id')
+        if metadata := content.get('metadata', {}):
+            table = Table(
+                title=f'Create metadata for project: {project_key} and type of work with ID: {work_item_type_id}'
+            )
+            table.add_column('Create Metadata', style='magenta')
+            table.add_row(
+                json.dumps({'fields': metadata.get('fields', [])}),
+            )
+            console.print(table)
 
 
 class ThemesRenderer(Renderer):

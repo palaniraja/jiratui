@@ -1,11 +1,15 @@
+"""These widgets are used by the screen that allows users to create new work items."""
+
 from textual import on
 from textual.widgets import Input
 
 from jiratui.widgets.commons.base import FieldMode, IssueTypeSelectionWidget, ProjectSelectionWidget
+from jiratui.widgets.filters import IssueStatusSelectionInput
 
 
-class CreateWorkItemProjectSelectionInput(ProjectSelectionWidget):
-    """A Select widget for choosing the project for which we want to create a new work item."""
+class WorkItemProjectSelectionField(ProjectSelectionWidget):
+    """A [ProjectSelectionWidget](#jiratui.widgets.commons.base.ProjectSelectionWidget) widget for choosing the project
+    for which we want to create a new work item."""
 
     def __init__(self):
         super().__init__(
@@ -17,8 +21,9 @@ class CreateWorkItemProjectSelectionInput(ProjectSelectionWidget):
         )
 
 
-class CreateWorkItemIssueTypeSelectionInput(IssueTypeSelectionWidget):
-    """A Select widget for choosing the type of issue we want to create."""
+class WorkItemTypeSelectionField(IssueTypeSelectionWidget):
+    """A [IssueTypeSelectionWidget](#jiratui.widgets.commons.base.IssueTypeSelectionWidget) widget for choosing the type
+    of issue we want to create."""
 
     def __init__(self, options: list[tuple[str, str]]):
         super().__init__(
@@ -31,13 +36,13 @@ class CreateWorkItemIssueTypeSelectionInput(IssueTypeSelectionWidget):
         )
 
 
-class CreateWorkItemIssueSummaryField(Input):
+class SummaryField(Input):
     """An Input widget for setting the summary field of the issue we want to create."""
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         self.border_title = 'Summary'
-        self.add_class(*['create-update-field-widget', 'required', 'summary'])
+        self.add_class(*['create-update-field-widget', 'required', 'summary', 'cols-2'])
         self.border_subtitle = '(*)'
         self._jira_field_key = 'summary'
 
@@ -51,7 +56,7 @@ class CreateWorkItemIssueSummaryField(Input):
             self.value = event.value.strip()
 
 
-class CreateWorkItemParentKeyField(Input):
+class ParentKeyField(Input):
     """An Input widget for setting the key of an issue that acts as a parent to the issue we want to create."""
 
     def __init__(self, value: str | None = None):
@@ -69,7 +74,20 @@ class CreateWorkItemParentKeyField(Input):
     def jira_field_key(self) -> str | None:
         return self._jira_field_key
 
-    @on(Input.Changed)
-    def clean_value(self, event: Input.Changed) -> None:
+    @on(Input.Blurred)
+    def clean_value(self, event: Input.Blurred) -> None:
         if event.value is not None:
-            self.value = event.value.strip()
+            self.value = event.value.strip().replace(' ', '')
+
+
+class WorkItemStatusField(IssueStatusSelectionInput):
+    """A [IssueStatusSelectionInput](#jiratui.widgets.filters.IssueStatusSelectionInput) widget to pick the status of
+    the work item being created."""
+
+    WIDGET_ID = 'jira-issue-status-selector-create'
+
+    def __init__(self, statuses: list):
+        super().__init__(statuses, classes='create-work-item-generic-selector')
+        self.jira_field_key = 'status'
+        """The key to used by Jira to identify this field in the edit-metadata."""
+        self.border_subtitle = None

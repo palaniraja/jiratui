@@ -147,6 +147,12 @@ file. That way you do not need to pass this argument when you start the app.
 $ jiratui ui --project-key PROJECT-1
 ```
 
+Listing the available projects on startup can also be modified by the config variable
+`fetch_single_project`. When `default_project_key_or_id` is set the application will fetch a single project from the
+API, the one indicated by `default_project_key_or_id`. This may speed up the launch. If this variable is false then
+the app will fetch all the available projects. When `default_project_key_or_id` is not set then `fetch_single_project`
+is ignored and all available projects will be fetched.
+
 #### Select a Jira User on Start Up
 
 If you want your app to pre-select a/your Jira user in the assignees dropdown you can pass the user account ID with
@@ -350,7 +356,7 @@ To activate full-text search press `/`. Enter the search term in the pop-up and 
 
 #### Searching Using JQL Expressions
 
-Another way to search work items in JiraTUI is by crafting your own [JQL query](). You can do so using the JQL Query
+Another way to search work items in JiraTUI is by crafting your own [JQL query](https://confluence.atlassian.com/jirakb/run-jql-search-query-using-jira-cloud-rest-api-1289424308.html). You can do so using the JQL Query
 input field. In addition, you can also define your own JQL query expressions and save them in the config file using the
 setting `pre_defined_jql_expressions`. This is a YAML dictionary of expressions. When you focus on the JQL Query input
 field (`j`) and press `ctrl+e` the JQL Editor opens. Here you can write a complex query or, choose one from the
@@ -509,17 +515,31 @@ project and a type of work item.
 
 #### Basic Workflow
 
-The modal displays these four required fields:
+The modal displays these fields:
+
+
+The form includes a fixed set of fields and, a set of fields that are dynamically created depending on the project and
+type of work item that you want to create. These fields are always present in the form:
 
 - **Project** (dropdown) – Select which project the work item belongs to
 - **Issue Type** (dropdown) – Choose the type of work item (e.g., Task, Bug, Story)
 - **Reporter** (searchable field) – Enter your name or email; autocomplete filters by display name or email address
 - **Summary** (text field) – Provide a brief description of the work item
-
-In addition to these required fields, the form also includes two optional fields:
-
 - **Assignee** (searchable field) – Specify who will work on the item
-- **Parent Issue** (text field) – Enter the key of a parent issue if this is a sub-task
+- **Parent Key** (text field) – Enter the key of a parent issue if this is a sub-task
+- **Description**: If your Jira instance runs on the cloud and uses API v3 then it supports ADF. In this case you can
+write your description in CommonMark. If you Jira instance runs on your DC or uses API v2 then ADF is not supported
+and the text you provide will be treated as plain text.
+
+When you select a type of issue the form will be updated to include additional fields. These are created dynamically
+based on the create-metadata associated to the type of issue you want to create. These fields are controlled by 2
+configuration variables. See the section below for more details:
+
+- `enable_creating_additional_fields`: this controls whether the form should include dynamic fields or not.
+- `create_additional_fields_ignore_ids`: this controls which dynamic fields to skip. You can specify a list of field ids
+to skip.
+
+*Tip*: when you hover over a field's input widget a tooltip will give you the id of the field.
 
 #### Selecting Projects and Issue Types
 
@@ -901,7 +921,7 @@ $ jiratui issues update SCRUM-1 -t 6
 ```
 
 This will allow you to transition the work item with key `SCRUM-1` from the current status to the status Done. See the
-[metadata command](index.md#show-metadata) above for the context.
+[metadata command](#show-metadata) above for the context.
 
 #### Update Priority
 
@@ -913,7 +933,7 @@ $ jiratui issues update SCRUM-1 -p 1
 ```
 
 This will allow you to set the priority of the work item with key `SCRUM-1` to High. See the
-[metadata command](show-metadata) above for the context.
+[metadata command](#show-metadata) above for the context.
 
 ### Listing Comments
 

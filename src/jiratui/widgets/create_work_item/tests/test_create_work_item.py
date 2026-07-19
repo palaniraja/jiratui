@@ -1,31 +1,44 @@
+from datetime import datetime
 from unittest.mock import AsyncMock, Mock, PropertyMock, patch
 
 import pytest
+from textual.widgets import Select
 
 from jiratui.api_controller.controller import APIController, APIControllerResponse
-from jiratui.models import IssueType, Project
+from jiratui.app import JiraApp
+from jiratui.config import ApplicationConfiguration
+from jiratui.models import (
+    AgileSprint,
+    AgileSprintState,
+    IssueStatus,
+    IssueType,
+    JiraIssueSearchResponse,
+    Project,
+)
+from jiratui.widgets.commons.adf import ADFMarkdownTextAreaWidget
 from jiratui.widgets.commons.users import JiraUserInput
 from jiratui.widgets.commons.widgets import (
     DateInputWidget,
     DateTimeInputWidget,
-    DescriptionWidget,
     LabelsWidget,
     MultiSelectWidget,
     MultiUserPickerWidget,
     NumericInputWidget,
+    PlainTextTextAreaWidget,
     SelectionWidget,
     SingleUserPickerWidget,
+    SprintSelectionWidget,
     SprintWidget,
     TextInputWidget,
     URLWidget,
 )
 from jiratui.widgets.create_work_item.factory import create_widgets_for_work_item_creation
 from jiratui.widgets.create_work_item.fields import (
-    CreateWorkItemIssueSummaryField,
-    CreateWorkItemIssueTypeSelectionInput,
-    CreateWorkItemProjectSelectionInput,
+    SummaryField,
+    WorkItemProjectSelectionField,
+    WorkItemTypeSelectionField,
 )
-from jiratui.widgets.create_work_item.screen import AddWorkItemScreen
+from jiratui.widgets.create_work_item.screen import AddWorkItemScreen, TextAreaTabbedContent
 
 
 @pytest.fixture
@@ -46,7 +59,7 @@ def create_metadata_with_editable_reporter() -> dict:
             {
                 'fieldId': 'description',
                 'name': 'Description',
-                'required': False,
+                'required': True,
                 'operations': ['set'],
             },
             {
@@ -200,6 +213,32 @@ def create_metadata_with_editable_reporter() -> dict:
                 'operations': ['add', 'set', 'remove'],
                 'fieldId': 'customfield_10095',
             },
+            {
+                'required': False,
+                'schema': {
+                    'type': 'string',
+                    'custom': 'com.atlassian.jira.plugin.system.customfieldtypes:textarea',
+                    'customId': 10147,
+                },
+                'name': 'Context for the Task',
+                'key': 'customfield_10147',
+                'fieldId': 'customfield_10147',
+                'operations': ['set'],
+            },
+            {
+                'required': True,
+                'schema': {
+                    'type': 'array',
+                    'items': 'json',
+                    'custom': 'com.pyxis.greenhopper.jira:gh-sprint',
+                    'customId': 10020,
+                },
+                'name': 'Sprint',
+                'key': 'customfield_10020',
+                'hasDefaultValue': False,
+                'operations': ['set'],
+                'fieldId': 'customfield_10020',
+            },
         ]
     }
 
@@ -233,9 +272,9 @@ def create_metadata_without_editable_reporter() -> dict:
 @patch.object(APIController, 'get_user')
 @patch.object(APIController, 'get_issue_types_for_project')
 @patch.object(APIController, 'search_projects')
-@patch('jiratui.widgets.screens.MainScreen.fetch_statuses')
-@patch('jiratui.widgets.screens.MainScreen.fetch_issue_types')
-@patch('jiratui.widgets.screens.MainScreen.fetch_projects')
+@patch('jiratui.widgets.screen.MainScreen.fetch_statuses')
+@patch('jiratui.widgets.screen.MainScreen.fetch_issue_types')
+@patch('jiratui.widgets.screen.MainScreen.fetch_projects')
 @pytest.mark.asyncio
 async def test_create_work_item_open_modal_screen(
     fetch_projects_mock: AsyncMock,
@@ -267,9 +306,9 @@ async def test_create_work_item_open_modal_screen(
 @patch.object(APIController, 'search_users')
 @patch.object(APIController, 'get_issue_types_for_project')
 @patch.object(APIController, 'search_projects')
-@patch('jiratui.widgets.screens.MainScreen.fetch_statuses')
-@patch('jiratui.widgets.screens.MainScreen.fetch_issue_types')
-@patch('jiratui.widgets.screens.MainScreen.fetch_projects')
+@patch('jiratui.widgets.screen.MainScreen.fetch_statuses')
+@patch('jiratui.widgets.screen.MainScreen.fetch_issue_types')
+@patch('jiratui.widgets.screen.MainScreen.fetch_projects')
 @pytest.mark.asyncio
 async def test_create_work_item_open_modal_screen_search_assignee_and_reporter(
     fetch_projects_mock: AsyncMock,
@@ -330,9 +369,9 @@ async def test_create_work_item_open_modal_screen_search_assignee_and_reporter(
 @patch.object(APIController, 'search_users')
 @patch.object(APIController, 'get_issue_types_for_project')
 @patch.object(APIController, 'search_projects')
-@patch('jiratui.widgets.screens.MainScreen.fetch_statuses')
-@patch('jiratui.widgets.screens.MainScreen.fetch_issue_types')
-@patch('jiratui.widgets.screens.MainScreen.fetch_projects')
+@patch('jiratui.widgets.screen.MainScreen.fetch_statuses')
+@patch('jiratui.widgets.screen.MainScreen.fetch_issue_types')
+@patch('jiratui.widgets.screen.MainScreen.fetch_projects')
 @pytest.mark.asyncio
 async def test_create_work_item_open_modal_screen_search_reporter_only(
     fetch_projects_mock: AsyncMock,
@@ -385,9 +424,9 @@ async def test_create_work_item_open_modal_screen_search_reporter_only(
 @patch.object(APIController, 'get_user')
 @patch.object(APIController, 'get_issue_types_for_project')
 @patch.object(APIController, 'search_projects')
-@patch('jiratui.widgets.screens.MainScreen.fetch_statuses')
-@patch('jiratui.widgets.screens.MainScreen.fetch_issue_types')
-@patch('jiratui.widgets.screens.MainScreen.fetch_projects')
+@patch('jiratui.widgets.screen.MainScreen.fetch_statuses')
+@patch('jiratui.widgets.screen.MainScreen.fetch_issue_types')
+@patch('jiratui.widgets.screen.MainScreen.fetch_projects')
 @pytest.mark.asyncio
 async def test_create_work_item_open_modal_screen_with_reporter_account_id(
     fetch_projects_mock: AsyncMock,
@@ -433,7 +472,7 @@ async def test_reporter_field_hidden_when_not_editable(
         await pilot.pause()
 
         # Trigger metadata fetch
-        await screen.fetch_issue_create_metadata('TEST', 'task-123')
+        await screen._fetch_issue_create_metadata('TEST', 'task-123')
         await pilot.pause()
 
         # Assertions
@@ -458,7 +497,7 @@ async def test_reporter_field_shown_when_editable(
         await pilot.pause()
 
         # Trigger metadata fetch
-        await screen.fetch_issue_create_metadata('TEST', 'task-123')
+        await screen._fetch_issue_create_metadata('TEST', 'task-123')
         await pilot.pause()
 
         # Assertions
@@ -483,7 +522,7 @@ async def test_validation_skips_reporter_when_not_editable(
         await pilot.pause()
 
         # Trigger metadata fetch
-        await screen.fetch_issue_create_metadata('TEST', 'task-123')
+        await screen._fetch_issue_create_metadata('TEST', 'task-123')
         await pilot.pause()
 
         # Mock the selection properties to return valid values
@@ -529,7 +568,7 @@ async def test_save_excludes_reporter_when_not_editable(
         await pilot.pause()
 
         # trigger metadata fetch
-        await screen.fetch_issue_create_metadata('TEST', 'task-123')
+        await screen._fetch_issue_create_metadata('TEST', 'task-123')
         await pilot.pause()
 
         # Mock dismiss
@@ -558,6 +597,9 @@ async def test_save_excludes_reporter_when_not_editable(
             patch.object(
                 type(screen.description_field), 'text', new_callable=PropertyMock
             ) as mock_description,
+            patch.object(
+                type(screen.status_selector), 'selection', new_callable=PropertyMock
+            ) as mock_status,
         ):
             mock_project.return_value = 'TEST'
             mock_issue_type.return_value = 'task-123'
@@ -566,6 +608,7 @@ async def test_save_excludes_reporter_when_not_editable(
             mock_parent.return_value = None
             mock_summary.return_value = 'Test Summary'
             mock_description.return_value = 'Test Description'
+            mock_status.return_value = '1'
 
             # Trigger save
             screen.handle_save()
@@ -579,12 +622,14 @@ async def test_save_excludes_reporter_when_not_editable(
         )
         assert dismiss_args['project_key'] == 'TEST'
         assert dismiss_args['summary'] == 'Test Summary'
+        assert dismiss_args['status'] == '1'
 
 
+@patch.object(AddWorkItemScreen, 'adf_support_enabled', PropertyMock(return_value=True))
 @patch.object(APIController, 'get_issue_create_metadata')
 @pytest.mark.asyncio
 async def test_save_includes_reporter_when_editable(
-    get_issue_create_metadata_mock: AsyncMock, app, create_metadata_with_editable_reporter
+    get_issue_create_metadata_mock: AsyncMock, app, create_metadata_with_editable_reporter: dict
 ):
     """Test that save handler includes reporter field when it's editable."""
     # GIVEN
@@ -599,7 +644,7 @@ async def test_save_includes_reporter_when_editable(
         await pilot.pause()
 
         # trigger metadata fetch
-        await screen.fetch_issue_create_metadata('TEST', 'task-123')
+        await screen._fetch_issue_create_metadata('TEST', 'task-123')
         await pilot.pause()
 
         # Mock dismiss
@@ -649,11 +694,315 @@ async def test_save_includes_reporter_when_editable(
         assert dismiss_args['reporter_account_id'] == 'reporter123'
         assert dismiss_args['project_key'] == 'TEST'
         assert dismiss_args['summary'] == 'Test Summary'
+        assert dismiss_args['description'] == {
+            'type': 'doc',
+            'version': 1,
+            'content': [
+                {'content': [{'type': 'text', 'text': 'Test Description'}], 'type': 'paragraph'}
+            ],
+        }
 
 
+@patch.object(AddWorkItemScreen, '_validate_required_fields')
+@patch.object(AddWorkItemScreen, 'adf_support_enabled', PropertyMock(return_value=True))
 @patch.object(APIController, 'get_issue_create_metadata')
 @pytest.mark.asyncio
-async def test_save_includes_additional_fields(
+async def test_save_includes_additional_fields_with_adf_support_enabled(
+    get_issue_create_metadata_mock: AsyncMock, validate_required_fields_mock: Mock, app
+):
+    # GIVEN
+    app.config.create_additional_fields_ignore_ids = []
+    app.config.enable_creating_additional_fields = True
+    get_issue_create_metadata_mock.return_value = APIControllerResponse(
+        result={
+            'fields': [
+                {
+                    'fieldId': 'description',
+                    'name': 'Description',
+                    'required': True,
+                    'operations': ['set'],
+                }
+            ]
+        }
+    )
+    validate_required_fields_mock.return_value = True
+    async with app.run_test() as pilot:
+        screen = AddWorkItemScreen(project_key='P1', reporter_account_id='reporter123')
+        await app.push_screen(screen)
+        await pilot.pause()
+        await screen._fetch_issue_create_metadata('P1', 'task-123')
+        await pilot.pause()
+        screen.dismiss = Mock()
+        with (
+            patch.object(
+                ADFMarkdownTextAreaWidget, 'get_value_for_create'
+            ) as mock_textarea_adf_markdown,
+        ):
+            mock_textarea_adf_markdown.return_value = {
+                'type': 'doc',
+                'version': 1,
+                'content': [
+                    {
+                        'content': [{'type': 'text', 'text': 'Some value for the ADF field'}],
+                        'type': 'paragraph',
+                    }
+                ],
+            }
+
+            # WHEN
+            screen.handle_save()
+
+        # THEN
+        # get the data passed to dismiss
+        dismiss_args = screen.dismiss.call_args[0][0]
+        assert dismiss_args['description'] == {
+            'type': 'doc',
+            'version': 1,
+            'content': [
+                {
+                    'content': [{'type': 'text', 'text': 'Some value for the ADF field'}],
+                    'type': 'paragraph',
+                }
+            ],
+        }
+
+
+@patch('jiratui.widgets.create_work_item.factory._uses_cloud_api')
+@patch.object(AddWorkItemScreen, '_validate_required_fields')
+@patch.object(AddWorkItemScreen, '_get_sprints_in_project')
+@patch.object(AddWorkItemScreen, 'adf_support_enabled', PropertyMock(return_value=True))
+@patch.object(APIController, 'get_issue_create_metadata')
+@pytest.mark.asyncio
+async def test_save_with_support_for_sprint_selection_sprint_selected(
+    get_issue_create_metadata_mock: AsyncMock,
+    get_sprints_in_project_mock: AsyncMock,
+    validate_required_fields_mock: Mock,
+    uses_cloud_api_mock: Mock,
+    app,
+):
+    # GIVEN
+    app.config.create_additional_fields_ignore_ids = []
+    app.config.enable_creating_additional_fields = True
+    get_issue_create_metadata_mock.return_value = APIControllerResponse(
+        result={
+            'fields': [
+                {
+                    'required': True,
+                    'schema': {
+                        'type': 'array',
+                        'items': 'json',
+                        'custom': 'com.pyxis.greenhopper.jira:gh-sprint',
+                        'customId': 10020,
+                    },
+                    'name': 'Sprint',
+                    'key': 'customfield_10020',
+                    'hasDefaultValue': False,
+                    'operations': ['set'],
+                    'fieldId': 'customfield_10020',
+                }
+            ]
+        }
+    )
+    get_sprints_in_project_mock.return_value = [('1', 'Sprint 1')]
+    validate_required_fields_mock.return_value = True
+    uses_cloud_api_mock.return_value = True
+    async with app.run_test() as pilot:
+        screen = AddWorkItemScreen(project_key='P1', reporter_account_id='reporter123')
+        await app.push_screen(screen)
+        await pilot.pause()
+        await screen._fetch_issue_create_metadata('P1', 'task-123')
+        await pilot.pause()
+        screen.dismiss = Mock()
+        with (
+            patch.object(SprintSelectionWidget, 'get_value_for_create') as mock_sprint_selection,
+        ):
+            mock_sprint_selection.return_value = 101
+            # WHEN
+            screen.handle_save()
+
+        # THEN
+        dismiss_args = screen.dismiss.call_args[0][0]
+        assert dismiss_args['customfield_10020'] == 101
+
+
+@patch('jiratui.widgets.create_work_item.factory._uses_cloud_api')
+@patch.object(AddWorkItemScreen, '_validate_required_fields')
+@patch.object(AddWorkItemScreen, '_get_sprints_in_project')
+@patch.object(AddWorkItemScreen, 'adf_support_enabled', PropertyMock(return_value=True))
+@patch.object(APIController, 'get_issue_create_metadata')
+@pytest.mark.asyncio
+async def test_save_with_support_for_sprint_selection_no_sprint_selected(
+    get_issue_create_metadata_mock: AsyncMock,
+    get_sprints_in_project_mock: AsyncMock,
+    validate_required_fields_mock: Mock,
+    uses_cloud_api_mock: Mock,
+    app,
+):
+    # GIVEN
+    app.config.create_additional_fields_ignore_ids = []
+    app.config.enable_creating_additional_fields = True
+    get_issue_create_metadata_mock.return_value = APIControllerResponse(
+        result={
+            'fields': [
+                {
+                    'required': True,
+                    'schema': {
+                        'type': 'array',
+                        'items': 'json',
+                        'custom': 'com.pyxis.greenhopper.jira:gh-sprint',
+                        'customId': 10020,
+                    },
+                    'name': 'Sprint',
+                    'key': 'customfield_10020',
+                    'hasDefaultValue': False,
+                    'operations': ['set'],
+                    'fieldId': 'customfield_10020',
+                }
+            ]
+        }
+    )
+    get_sprints_in_project_mock.return_value = [('1', 'Sprint 1')]
+    validate_required_fields_mock.return_value = True
+    uses_cloud_api_mock.return_value = True
+    async with app.run_test() as pilot:
+        screen = AddWorkItemScreen(project_key='P1', reporter_account_id='reporter123')
+        await app.push_screen(screen)
+        await pilot.pause()
+        await screen._fetch_issue_create_metadata('P1', 'task-123')
+        await pilot.pause()
+        screen.dismiss = Mock()
+        with (
+            patch.object(SprintSelectionWidget, 'get_value_for_create') as mock_sprint_selection,
+        ):
+            mock_sprint_selection.return_value = None
+            # WHEN
+            screen.handle_save()
+
+        # THEN
+        dismiss_args = screen.dismiss.call_args[0][0]
+        assert 'customfield_10020' not in dismiss_args
+
+
+@patch('jiratui.widgets.create_work_item.factory._uses_cloud_api')
+@patch.object(AddWorkItemScreen, '_validate_required_fields')
+@patch.object(AddWorkItemScreen, '_get_sprints_in_project')
+@patch.object(AddWorkItemScreen, 'adf_support_enabled', PropertyMock(return_value=True))
+@patch.object(APIController, 'get_issue_create_metadata')
+@pytest.mark.asyncio
+async def test_save_with_support_for_sprint_input_sprint_provided(
+    get_issue_create_metadata_mock: AsyncMock,
+    get_sprints_in_project_mock: AsyncMock,
+    validate_required_fields_mock: Mock,
+    uses_cloud_api_mock: Mock,
+    app,
+):
+    # GIVEN
+    app.config.create_additional_fields_ignore_ids = []
+    app.config.enable_creating_additional_fields = True
+    get_issue_create_metadata_mock.return_value = APIControllerResponse(
+        result={
+            'fields': [
+                {
+                    'required': True,
+                    'schema': {
+                        'type': 'array',
+                        'items': 'json',
+                        'custom': 'com.pyxis.greenhopper.jira:gh-sprint',
+                        'customId': 10020,
+                    },
+                    'name': 'Sprint',
+                    'key': 'customfield_10020',
+                    'hasDefaultValue': False,
+                    'operations': ['set'],
+                    'fieldId': 'customfield_10020',
+                }
+            ]
+        }
+    )
+    get_sprints_in_project_mock.return_value = [('1', 'Sprint 1')]
+    validate_required_fields_mock.return_value = True
+    uses_cloud_api_mock.return_value = False
+    async with app.run_test() as pilot:
+        screen = AddWorkItemScreen(project_key='P1', reporter_account_id='reporter123')
+        await app.push_screen(screen)
+        await pilot.pause()
+        await screen._fetch_issue_create_metadata('P1', 'task-123')
+        await pilot.pause()
+        screen.dismiss = Mock()
+        with (
+            patch.object(SprintWidget, 'get_value_for_create') as mock_sprint_selection,
+        ):
+            mock_sprint_selection.return_value = 101
+            # WHEN
+            screen.handle_save()
+
+        # THEN
+        dismiss_args = screen.dismiss.call_args[0][0]
+        assert dismiss_args['customfield_10020'] == 101
+
+
+@patch('jiratui.widgets.create_work_item.factory._uses_cloud_api')
+@patch.object(AddWorkItemScreen, '_validate_required_fields')
+@patch.object(AddWorkItemScreen, '_get_sprints_in_project')
+@patch.object(AddWorkItemScreen, 'adf_support_enabled', PropertyMock(return_value=True))
+@patch.object(APIController, 'get_issue_create_metadata')
+@pytest.mark.asyncio
+async def test_save_with_support_for_sprint_input_sprint_not_provided(
+    get_issue_create_metadata_mock: AsyncMock,
+    get_sprints_in_project_mock: AsyncMock,
+    validate_required_fields_mock: Mock,
+    uses_cloud_api_mock: Mock,
+    app,
+):
+    # GIVEN
+    app.config.create_additional_fields_ignore_ids = []
+    app.config.enable_creating_additional_fields = True
+    get_issue_create_metadata_mock.return_value = APIControllerResponse(
+        result={
+            'fields': [
+                {
+                    'required': True,
+                    'schema': {
+                        'type': 'array',
+                        'items': 'json',
+                        'custom': 'com.pyxis.greenhopper.jira:gh-sprint',
+                        'customId': 10020,
+                    },
+                    'name': 'Sprint',
+                    'key': 'customfield_10020',
+                    'hasDefaultValue': False,
+                    'operations': ['set'],
+                    'fieldId': 'customfield_10020',
+                }
+            ]
+        }
+    )
+    get_sprints_in_project_mock.return_value = [('1', 'Sprint 1')]
+    validate_required_fields_mock.return_value = True
+    uses_cloud_api_mock.return_value = False
+    async with app.run_test() as pilot:
+        screen = AddWorkItemScreen(project_key='P1', reporter_account_id='reporter123')
+        await app.push_screen(screen)
+        await pilot.pause()
+        await screen._fetch_issue_create_metadata('P1', 'task-123')
+        await pilot.pause()
+        screen.dismiss = Mock()
+        with (
+            patch.object(SprintWidget, 'get_value_for_create') as mock_sprint_selection,
+        ):
+            mock_sprint_selection.return_value = ''
+            # WHEN
+            screen.handle_save()
+
+        # THEN
+        dismiss_args = screen.dismiss.call_args[0][0]
+        assert 'customfield_10020' not in dismiss_args
+
+
+@patch.object(AddWorkItemScreen, 'adf_support_enabled', PropertyMock(return_value=False))
+@patch.object(APIController, 'get_issue_create_metadata')
+@pytest.mark.asyncio
+async def test_save_includes_additional_fields_with_adf_support_disabled(
     get_issue_create_metadata_mock: AsyncMock, app, create_metadata_with_editable_reporter
 ):
     """Test that save handler includes additional fields and the same reporter and assignee."""
@@ -669,7 +1018,7 @@ async def test_save_includes_additional_fields(
         await pilot.pause()
 
         # trigger metadata fetch
-        await screen.fetch_issue_create_metadata('TEST', 'task-123')
+        await screen._fetch_issue_create_metadata('TEST', 'task-123')
         await pilot.pause()
 
         # Mock dismiss
@@ -716,6 +1065,9 @@ async def test_save_includes_additional_fields(
             ),
             patch.object(SingleUserPickerWidget, 'get_value_for_create') as mock_user_picker,
             patch.object(MultiUserPickerWidget, 'get_value_for_create') as mock_multi_user_picker,
+            patch.object(
+                PlainTextTextAreaWidget, 'get_value_for_create'
+            ) as mock_textarea_non_adf_markdown,
         ):
             mock_project.return_value = 'TEST'
             mock_issue_type.return_value = 'task-123'
@@ -726,6 +1078,7 @@ async def test_save_includes_additional_fields(
             mock_components.return_value = [{'id': '10000'}]
             mock_multi_user_picker.return_value = [{'accountId': '3'}, {'accountId': '4'}]
             mock_user_picker.return_value = '12345qwerty'
+            mock_textarea_non_adf_markdown.return_value = 'Some value for the ADF field'
 
             # WHEN
             screen.handle_save()
@@ -733,13 +1086,12 @@ async def test_save_includes_additional_fields(
         # THEN
         # get the data passed to dismiss
         dismiss_args = screen.dismiss.call_args[0][0]
-        assert len(dismiss_args.keys()) == 16
+        assert len(dismiss_args.keys()) == 17
         assert dismiss_args['project_key'] == 'TEST'
         assert dismiss_args['parent_key'] == 'issue-1'
         assert dismiss_args['issue_type_id'] == 'task-123'
         assert dismiss_args['assignee_account_id'] == 'reporter123'
         assert dismiss_args['summary'] == 'Test Summary'
-        assert dismiss_args['description'] == 'Test Description'
         assert dismiss_args['reporter_account_id'] == 'reporter123'
         assert dismiss_args['components'] == [{'id': '10000'}]
         assert dismiss_args['duedate'] == '2026-10-10'
@@ -750,6 +1102,29 @@ async def test_save_includes_additional_fields(
         assert dismiss_args['customfield_10097'] == 123.45
         assert dismiss_args['customfield_10095'] == [{'accountId': '3'}, {'accountId': '4'}]
         assert dismiss_args['customfield_10096'] == '12345qwerty'
+        assert dismiss_args['customfield_10147'] == 'Some value for the ADF field'
+
+
+@patch.object(AddWorkItemScreen, 'adf_support_enabled', PropertyMock(return_value=True))
+@pytest.mark.asyncio
+async def test_description_widget_with_adf_support(app, create_metadata_with_editable_reporter):
+    async with app.run_test() as pilot:
+        screen = AddWorkItemScreen(project_key='TEST', reporter_account_id='reporter123')
+        await app.push_screen(screen)
+        await pilot.pause()
+        # THEN
+        assert isinstance(screen.description_field, ADFMarkdownTextAreaWidget)
+
+
+@patch.object(AddWorkItemScreen, 'adf_support_enabled', PropertyMock(return_value=False))
+@pytest.mark.asyncio
+async def test_description_widget_without_adf_support(app, create_metadata_with_editable_reporter):
+    async with app.run_test() as pilot:
+        screen = AddWorkItemScreen(project_key='TEST', reporter_account_id='reporter123')
+        await app.push_screen(screen)
+        await pilot.pause()
+        # THEN
+        assert isinstance(screen.description_field, PlainTextTextAreaWidget)
 
 
 @patch.object(AddWorkItemScreen, '_validate_required_fields')
@@ -775,7 +1150,7 @@ async def test_jira_field_key(
         await pilot.pause()
         # WHEN
         # trigger metadata fetch
-        await screen.fetch_issue_create_metadata('TEST', 'task-123')
+        await screen._fetch_issue_create_metadata('TEST', 'task-123')
         await pilot.pause()
         screen.handle_save()
         # THEN
@@ -788,7 +1163,98 @@ async def test_jira_field_key(
         assert screen.description_field.jira_field_key == 'description'
 
 
-def test_jira_field_key_for_additional_fields(config_for_testing):
+@patch.object(APIController, 'get_issue_create_metadata')
+@pytest.mark.asyncio
+async def test_fetch_issue_create_metadata_without_project_and_type(
+    get_issue_create_metadata_mock: AsyncMock,
+    app,
+):
+    # GIVEN
+    async with app.run_test() as pilot:
+        screen = AddWorkItemScreen(project_key='TEST', reporter_account_id='user123')
+        screen.dismiss = Mock()
+        await app.push_screen(screen)
+        await pilot.pause()
+        # WHEN
+        await screen._fetch_issue_create_metadata('', '')
+        get_issue_create_metadata_mock.assert_not_called()
+
+
+@patch.object(AddWorkItemScreen, '_get_sprints_in_project')
+@patch.object(AddWorkItemScreen, '_validate_required_fields')
+@patch.object(APIController, 'get_issue_create_metadata')
+@pytest.mark.asyncio
+async def test_fetch_issue_create_metadata_with_sprint_selection_widgets(
+    get_issue_create_metadata_mock: AsyncMock,
+    validate_required_fields_mock: Mock,
+    get_sprints_in_project_mock: AsyncMock,
+    create_metadata_with_editable_reporter,
+    app,
+):
+    """When we retrieve the item's create-metadata and the sprint field is included and there is a project selected then
+    the screen needs to retrieve the sprints in the project."""
+
+    # GIVEN
+    app.config.create_additional_fields_ignore_ids = []
+    app.config.enable_creating_additional_fields = True
+    get_issue_create_metadata_mock.return_value = APIControllerResponse(
+        result=create_metadata_with_editable_reporter
+    )
+    validate_required_fields_mock.return_value = True
+    get_sprints_in_project_mock.return_value = [('1', 'Sprint 1')]
+    async with app.run_test() as pilot:
+        screen = AddWorkItemScreen(project_key='P1', reporter_account_id='user123')
+        screen.dismiss = Mock()
+        await app.push_screen(screen)
+        await pilot.pause()
+        # WHEN
+        await screen._fetch_issue_create_metadata('P1', 'task-123')
+        # THEN
+        get_sprints_in_project_mock.assert_called_once_with('P1')
+
+
+@patch.object(AddWorkItemScreen, '_validate_required_fields')
+@patch.object(APIController, 'get_issue_create_metadata')
+@pytest.mark.asyncio
+async def test_fetch_issue_create_metadata_with_required_description(
+    get_issue_create_metadata_mock: AsyncMock,
+    validate_required_fields_mock: Mock,
+    create_metadata_with_editable_reporter,
+    app,
+):
+    """When we retrieve the item's create-metadata and the description field is included and required then
+    the screen needs to mark the description widget as required."""
+
+    # GIVEN
+    app.config.create_additional_fields_ignore_ids = []
+    app.config.enable_creating_additional_fields = True
+    get_issue_create_metadata_mock.return_value = APIControllerResponse(
+        result={
+            'fields': [
+                {
+                    'fieldId': 'description',
+                    'name': 'Description',
+                    'required': True,
+                    'operations': ['set'],
+                }
+            ]
+        }
+    )
+    validate_required_fields_mock.return_value = True
+    async with app.run_test() as pilot:
+        screen = AddWorkItemScreen(project_key='P1', reporter_account_id='user123')
+        screen.dismiss = Mock()
+        await app.push_screen(screen)
+        await pilot.pause()
+        # WHEN
+        await screen._fetch_issue_create_metadata('P1', 'task-123')
+        # THEN
+        assert screen.description_field.border_subtitle == '(*)'
+
+
+def test_create_widgets_for_work_item_creation_additional_fields_with_adf_support_enabled(
+    config_for_testing: ApplicationConfiguration,
+):
     # GIVEN
     config_for_testing.enable_creating_additional_fields = True
     fields = [
@@ -1039,9 +1505,21 @@ def test_jira_field_key_for_additional_fields(config_for_testing):
             'operations': ['add', 'set', 'remove'],
             'fieldId': 'customfield_10003',
         },
+        {
+            'required': False,
+            'schema': {
+                'type': 'string',
+                'custom': 'com.atlassian.jira.plugin.system.customfieldtypes:textarea',
+                'customId': 10147,
+            },
+            'name': 'Context for the Task',
+            'key': 'customfield_10147',
+            'operations': ['set'],
+            'fieldId': 'customfield_10147',
+        },
     ]
     # WHEN
-    widgets = create_widgets_for_work_item_creation(fields)
+    widgets = create_widgets_for_work_item_creation(fields, None, True)
     # THEN
     for widget in widgets:
         assert widget.jira_field_key is not None
@@ -1068,7 +1546,7 @@ def test_jira_field_key_for_additional_fields(config_for_testing):
             assert isinstance(widget, TextInputWidget)
         elif widget.id == 'customfield_10020':
             assert widget.jira_field_key == 'customfield_10020'
-            assert isinstance(widget, SprintWidget)
+            assert isinstance(widget, SprintSelectionWidget)
         elif widget.id == 'customfield_10021':
             assert widget.jira_field_key == 'customfield_10021'
             assert isinstance(widget, MultiSelectWidget)
@@ -1093,10 +1571,373 @@ def test_jira_field_key_for_additional_fields(config_for_testing):
         elif widget.id == 'user-picker':
             assert widget.jira_field_key == 'user-picker'
             assert isinstance(widget, SingleUserPickerWidget)
-    assert len(widgets) == 14
+        elif widget.id == 'customfield_10147':
+            assert widget.jira_field_key == 'customfield_10147'
+            assert isinstance(widget, ADFMarkdownTextAreaWidget)
+    assert len(widgets) == 15
 
 
-def test_jira_field_key_for_non_required_additional_fields_with_ignore_list(app):
+def test_create_widgets_for_work_item_creation_with_sprint_widget(
+    config_for_testing_jira_dc: ApplicationConfiguration,
+):
+    # GIVEN
+    fields = [
+        {
+            'required': True,
+            'schema': {
+                'type': 'array',
+                'items': 'json',
+                'custom': 'com.pyxis.greenhopper.jira:gh-sprint',
+                'customId': 10020,
+            },
+            'name': 'Sprint',
+            'key': 'customfield_10020',
+            'hasDefaultValue': False,
+            'operations': ['set'],
+            'fieldId': 'customfield_10020',
+        }
+    ]
+    # WHEN
+    with patch('jiratui.widgets.create_work_item.factory._uses_cloud_api') as uses_cloud_api_mock:
+        uses_cloud_api_mock.return_value = False
+        widgets = create_widgets_for_work_item_creation(fields, None, True)
+    # THEN
+    for widget in widgets:
+        assert widget.jira_field_key is not None
+        if widget.id == 'customfield_10020':
+            assert widget.jira_field_key == 'customfield_10020'
+            assert isinstance(widget, SprintWidget)
+    assert len(widgets) == 1
+
+
+def test_create_widgets_for_work_item_creation_additional_fields_without_adf_support_enabled(
+    config_for_testing: ApplicationConfiguration,
+):
+    # GIVEN
+    config_for_testing.enable_creating_additional_fields = True
+    fields = [
+        {
+            'required': True,
+            'schema': {'type': 'array', 'items': 'attachment', 'system': 'attachment'},
+            'name': 'Attachment',
+            'key': 'attachment',
+            'hasDefaultValue': False,
+            'operations': ['set', 'copy'],
+            'fieldId': 'attachment',
+        },
+        {
+            'required': True,
+            'schema': {
+                'type': 'any',
+                'custom': 'com.atlassian.jira.plugins.jira-development-integration-plugin:devsummarycf',
+                'customId': 10000,
+            },
+            'name': 'Development',
+            'key': 'customfield_10000',
+            'hasDefaultValue': False,
+            'operations': ['set'],
+            'fieldId': 'customfield_10000',
+        },
+        {
+            'required': True,
+            'schema': {
+                'type': 'team',
+                'custom': 'com.atlassian.jira.plugin.system.customfieldtypes:atlassian-team',
+                'customId': 10001,
+                'configuration': {
+                    'com.atlassian.jira.plugin.system.customfieldtypes:atlassian-team': True
+                },
+            },
+            'name': 'Team',
+            'key': 'customfield_10001',
+            'autoCompleteUrl': 'https://example.atlassian.net/gateway/api/v1/recommendations',
+            'hasDefaultValue': False,
+            'operations': ['set'],
+            'fieldId': 'customfield_10001',
+        },
+        {
+            'required': True,
+            'schema': {
+                'type': 'date',
+                'custom': 'com.atlassian.jira.plugin.system.customfieldtypes:datepicker',
+                'customId': 10015,
+            },
+            'name': 'Start date',
+            'key': 'customfield_10015',
+            'hasDefaultValue': False,
+            'operations': ['set'],
+            'fieldId': 'customfield_10015',
+        },
+        {
+            'required': True,
+            'schema': {
+                'type': 'number',
+                'custom': 'com.pyxis.greenhopper.jira:jsw-story-points',
+                'customId': 10016,
+            },
+            'name': 'Story point estimate',
+            'key': 'customfield_10016',
+            'hasDefaultValue': False,
+            'operations': ['set'],
+            'fieldId': 'customfield_10016',
+        },
+        {
+            'required': True,
+            'schema': {
+                'type': 'string',
+                'custom': 'com.pyxis.greenhopper.jira:jsw-issue-color',
+                'customId': 10017,
+            },
+            'name': 'Issue color',
+            'key': 'customfield_10017',
+            'hasDefaultValue': False,
+            'operations': ['set'],
+            'fieldId': 'customfield_10017',
+        },
+        {
+            'required': True,
+            'schema': {
+                'type': 'any',
+                'custom': 'com.pyxis.greenhopper.jira:gh-lexo-rank',
+                'customId': 10019,
+            },
+            'name': 'Rank',
+            'key': 'customfield_10019',
+            'hasDefaultValue': False,
+            'operations': ['set'],
+            'fieldId': 'customfield_10019',
+        },
+        {
+            'required': True,
+            'schema': {
+                'type': 'array',
+                'items': 'json',
+                'custom': 'com.pyxis.greenhopper.jira:gh-sprint',
+                'customId': 10020,
+            },
+            'name': 'Sprint',
+            'key': 'customfield_10020',
+            'hasDefaultValue': False,
+            'operations': ['set'],
+            'fieldId': 'customfield_10020',
+        },
+        {
+            'required': True,
+            'schema': {
+                'type': 'array',
+                'items': 'option',
+                'custom': 'com.atlassian.jira.plugin.system.customfieldtypes:multicheckboxes',
+                'customId': 10021,
+            },
+            'name': 'Flagged',
+            'key': 'customfield_10021',
+            'hasDefaultValue': False,
+            'operations': ['add', 'set', 'remove'],
+            'allowedValues': [
+                {
+                    'self': 'https://example.atlassian.net/rest/api/3/customFieldOption/10019',
+                    'value': 'Impediment',
+                    'id': '10019',
+                }
+            ],
+            'fieldId': 'customfield_10021',
+        },
+        {
+            'required': True,
+            'schema': {
+                'type': 'any',
+                'custom': 'com.atlassian.jira.plugins.jira-development-integration-plugin:vulnerabilitycf',
+                'customId': 10035,
+            },
+            'name': 'Vulnerability',
+            'key': 'customfield_10035',
+            'hasDefaultValue': False,
+            'operations': ['set'],
+            'fieldId': 'customfield_10035',
+        },
+        {
+            'required': True,
+            'schema': {
+                'type': 'array',
+                'items': 'design.field.name',
+                'custom': 'com.atlassian.jira.plugins.jira-development-integration-plugin:designcf',
+                'customId': 10037,
+            },
+            'name': 'Design',
+            'key': 'customfield_10037',
+            'autoCompleteUrl': '',
+            'hasDefaultValue': False,
+            'operations': ['set'],
+            'fieldId': 'customfield_10037',
+        },
+        {
+            'required': True,
+            'schema': {'type': 'date', 'system': 'duedate'},
+            'name': 'Due date',
+            'key': 'duedate',
+            'hasDefaultValue': False,
+            'operations': ['set'],
+            'fieldId': 'duedate',
+        },
+        {
+            'required': True,
+            'schema': {'type': 'array', 'items': 'issuelinks', 'system': 'issuelinks'},
+            'name': 'Linked Issues',
+            'key': 'issuelinks',
+            'autoCompleteUrl': 'https://example.atlassian.net/rest/api/3/issue/picker?currentProjectId=&showSubTaskParent=true&showSubTasks=true&currentIssueKey=null&query=',
+            'hasDefaultValue': False,
+            'operations': ['add', 'copy'],
+            'fieldId': 'issuelinks',
+        },
+        {
+            'required': True,
+            'schema': {'type': 'array', 'items': 'string', 'system': 'labels'},
+            'name': 'Labels',
+            'key': 'labels',
+            'autoCompleteUrl': 'https://example.atlassian.net/rest/api/1.0/labels/suggest?query=',
+            'hasDefaultValue': False,
+            'operations': ['add', 'set', 'remove'],
+            'fieldId': 'labels',
+        },
+        {
+            'required': True,
+            'schema': {'type': 'user', 'system': 'assignee'},
+            'name': 'Assignee',
+            'key': 'assignee',
+            'autoCompleteUrl': 'https://example.atlassian.net/rest/api/3/user/assignable/search?project=JT&query=',
+            'hasDefaultValue': True,
+            'operations': ['set'],
+            'fieldId': 'assignee',
+        },
+        {
+            'required': True,
+            'schema': {
+                'type': 'string',
+                'custom': 'com.atlassian.jira.plugin.system.customfieldtypes:url',
+                'customId': 1111,
+            },
+            'name': 'Some URL',
+            'key': 'url',
+            'hasDefaultValue': False,
+            'operations': ['set'],
+            'fieldId': 'url',
+        },
+        {
+            'required': True,
+            'schema': {
+                'type': 'string',
+                'custom': 'com.atlassian.jira.plugin.system.customfieldtypes:datetime',
+                'customId': 1111,
+            },
+            'name': 'Some Datetime',
+            'key': 'date-time',
+            'hasDefaultValue': False,
+            'operations': ['set'],
+            'fieldId': 'date-time',
+        },
+        {
+            'required': True,
+            'schema': {
+                'type': 'string',
+                'custom': 'com.atlassian.jira.plugin.system.customfieldtypes:userpicker',
+                'customId': 2222,
+            },
+            'name': 'Some Datetime',
+            'key': 'user-picker',
+            'hasDefaultValue': False,
+            'operations': ['set'],
+            'fieldId': 'user-picker',
+        },
+        {
+            'required': False,
+            'schema': {
+                'type': 'array',
+                'items': 'user',
+                'custom': 'com.atlassian.jira.plugin.system.customfieldtypes:multiuserpicker',
+                'customId': 10003,
+            },
+            'name': 'Approvers',
+            'key': 'customfield_10003',
+            'autoCompleteUrl': 'https://example.net/rest/api/1.0/users/picker?fieldName=customfield_10003&showAvatar=true&query=',
+            'hasDefaultValue': False,
+            'operations': ['add', 'set', 'remove'],
+            'fieldId': 'customfield_10003',
+        },
+        {
+            'required': False,
+            'schema': {
+                'type': 'string',
+                'custom': 'com.atlassian.jira.plugin.system.customfieldtypes:textarea',
+                'customId': 10147,
+            },
+            'name': 'Context for the Task',
+            'key': 'customfield_10147',
+            'operations': ['set'],
+            'fieldId': 'customfield_10147',
+        },
+    ]
+    # WHEN
+    widgets = create_widgets_for_work_item_creation(fields, None, False)
+    # THEN
+    for widget in widgets:
+        assert widget.jira_field_key is not None
+        if widget.id == 'customfield_10000':
+            assert widget.jira_field_key == 'customfield_10000'
+            assert isinstance(widget, TextInputWidget)
+        if widget.id == 'customfield_10003':
+            assert widget.jira_field_key == 'customfield_10003'
+            assert isinstance(widget, MultiUserPickerWidget)
+        elif widget.id == 'customfield_10001':
+            assert widget.jira_field_key == 'customfield_10001'
+            assert isinstance(widget, TextInputWidget)
+        elif widget.id == 'customfield_10015':
+            assert widget.jira_field_key == 'customfield_10015'
+            assert isinstance(widget, DateInputWidget)
+        elif widget.id == 'customfield_10016':
+            assert widget.jira_field_key == 'customfield_10016'
+            assert isinstance(widget, NumericInputWidget)
+        elif widget.id == 'customfield_10017':
+            assert widget.jira_field_key == 'customfield_10017'
+            assert isinstance(widget, TextInputWidget)
+        elif widget.id == 'customfield_10019':
+            assert widget.jira_field_key == 'customfield_10019'
+            assert isinstance(widget, TextInputWidget)
+        elif widget.id == 'customfield_10020':
+            assert widget.jira_field_key == 'customfield_10020'
+            assert isinstance(widget, SprintSelectionWidget)
+        elif widget.id == 'customfield_10021':
+            assert widget.jira_field_key == 'customfield_10021'
+            assert isinstance(widget, MultiSelectWidget)
+        elif widget.id == 'customfield_10035':
+            assert widget.jira_field_key == 'customfield_10035'
+            assert isinstance(widget, TextInputWidget)
+        elif widget.id == 'customfield_10037':
+            assert widget.jira_field_key == 'customfield_10037'
+            assert isinstance(widget, TextInputWidget)
+        elif widget.id == 'duedate':
+            assert widget.jira_field_key == 'duedate'
+            assert isinstance(widget, DateInputWidget)
+        elif widget.id == 'labels':
+            assert widget.jira_field_key == 'labels'
+            assert isinstance(widget, LabelsWidget)
+        elif widget.id == 'url':
+            assert widget.jira_field_key == 'url'
+            assert isinstance(widget, URLWidget)
+        elif widget.id == 'date-time':
+            assert widget.jira_field_key == 'date-time'
+            assert isinstance(widget, DateTimeInputWidget)
+        elif widget.id == 'user-picker':
+            assert widget.jira_field_key == 'user-picker'
+            assert isinstance(widget, SingleUserPickerWidget)
+        elif widget.id == 'customfield_10147':
+            assert widget.jira_field_key == 'customfield_10147'
+            assert isinstance(widget, PlainTextTextAreaWidget)
+    assert len(widgets) == 15
+
+
+def test_create_widgets_for_work_item_creation_for_non_required_additional_fields_with_ignore_list(
+    app,
+):
     # GIVEN
     app.config.enable_creating_additional_fields = True
     app.config.create_additional_fields_ignore_ids = ['attachment']
@@ -1117,7 +1958,7 @@ def test_jira_field_key_for_non_required_additional_fields_with_ignore_list(app)
     assert widgets == []
 
 
-def test_jira_field_key_for_non_required_additional_fields_without_ignore_list_non_optional_processing(
+def test_create_widgets_for_work_item_creation_for_non_required_additional_fields_without_ignore_list_non_optional_processing(
     app,
 ):
     # GIVEN
@@ -1140,7 +1981,7 @@ def test_jira_field_key_for_non_required_additional_fields_without_ignore_list_n
     assert widgets == []
 
 
-def test_jira_field_key_no_fields(
+def test_create_widgets_for_work_item_creation_without_data(
     config_for_testing,
 ):
     # WHEN
@@ -1149,7 +1990,7 @@ def test_jira_field_key_no_fields(
     assert widgets == []
 
 
-def test_jira_field_key_field_not_supported(
+def test_create_widgets_for_work_item_creation_field_not_supported(
     config_for_testing,
 ):
     # GIVEN
@@ -1170,7 +2011,7 @@ def test_jira_field_key_field_not_supported(
     assert widgets == []
 
 
-def test_jira_field_key_field_custom_field_with_tooltip(
+def test_create_widgets_for_work_item_creation_custom_field_with_tooltip(
     config_for_testing,
 ):
     # GIVEN
@@ -1197,7 +2038,7 @@ def test_jira_field_key_field_custom_field_with_tooltip(
     assert widgets[0].tooltip == 'Design (Tip: to ignore use id: customfield_10037)'
 
 
-def test_jira_field_key_field_custom_field_with_allowed_values_non_array_type(
+def test_create_widgets_for_work_item_creation_custom_field_with_allowed_values_non_array_type(
     config_for_testing,
 ):
     # GIVEN
@@ -1246,9 +2087,9 @@ async def test_validate_required_fields_is_false(app, create_metadata_without_ed
         assert result is False
 
 
-@patch.object(CreateWorkItemProjectSelectionInput, 'selection', PropertyMock(return_value=Mock()))
-@patch.object(CreateWorkItemIssueTypeSelectionInput, 'selection', PropertyMock(return_value=Mock()))
-@patch.object(CreateWorkItemIssueSummaryField, 'value', PropertyMock(return_value='summary text'))
+@patch.object(WorkItemProjectSelectionField, 'selection', PropertyMock(return_value=Mock()))
+@patch.object(WorkItemTypeSelectionField, 'selection', PropertyMock(return_value=Mock()))
+@patch.object(SummaryField, 'value', PropertyMock(return_value='summary text'))
 @pytest.mark.asyncio
 async def test_validate_required_fields(app, create_metadata_without_editable_reporter):
     app.config.create_additional_fields_ignore_ids = []
@@ -1265,9 +2106,9 @@ async def test_validate_required_fields(app, create_metadata_without_editable_re
 
 
 @patch.object(JiraUserInput, 'account_id', PropertyMock(return_value='1'))
-@patch.object(CreateWorkItemProjectSelectionInput, 'selection', PropertyMock(return_value=Mock()))
-@patch.object(CreateWorkItemIssueTypeSelectionInput, 'selection', PropertyMock(return_value=Mock()))
-@patch.object(CreateWorkItemIssueSummaryField, 'value', PropertyMock(return_value='summary text'))
+@patch.object(WorkItemProjectSelectionField, 'selection', PropertyMock(return_value=Mock()))
+@patch.object(WorkItemTypeSelectionField, 'selection', PropertyMock(return_value=Mock()))
+@patch.object(SummaryField, 'value', PropertyMock(return_value='summary text'))
 @pytest.mark.asyncio
 async def test_validate_required_fields_reporter_is_editable_and_selected(
     app, create_metadata_without_editable_reporter
@@ -1286,9 +2127,9 @@ async def test_validate_required_fields_reporter_is_editable_and_selected(
 
 
 @patch.object(JiraUserInput, 'account_id', PropertyMock(return_value=None))
-@patch.object(CreateWorkItemProjectSelectionInput, 'selection', PropertyMock(return_value=Mock()))
-@patch.object(CreateWorkItemIssueTypeSelectionInput, 'selection', PropertyMock(return_value=Mock()))
-@patch.object(CreateWorkItemIssueSummaryField, 'value', PropertyMock(return_value='summary text'))
+@patch.object(WorkItemProjectSelectionField, 'selection', PropertyMock(return_value=Mock()))
+@patch.object(WorkItemTypeSelectionField, 'selection', PropertyMock(return_value=Mock()))
+@patch.object(SummaryField, 'value', PropertyMock(return_value='summary text'))
 @pytest.mark.asyncio
 async def test_validate_required_fields_reporter_is_editable_and_not_selected(
     app, create_metadata_without_editable_reporter
@@ -1306,11 +2147,11 @@ async def test_validate_required_fields_reporter_is_editable_and_not_selected(
         assert result is False
 
 
-@patch.object(DescriptionWidget, 'required', PropertyMock(return_value=True))
+@patch.object(PlainTextTextAreaWidget, 'required', PropertyMock(return_value=True))
 @patch.object(JiraUserInput, 'account_id', PropertyMock(return_value=None))
-@patch.object(CreateWorkItemProjectSelectionInput, 'selection', PropertyMock(return_value=Mock()))
-@patch.object(CreateWorkItemIssueTypeSelectionInput, 'selection', PropertyMock(return_value=Mock()))
-@patch.object(CreateWorkItemIssueSummaryField, 'value', PropertyMock(return_value='summary text'))
+@patch.object(WorkItemProjectSelectionField, 'selection', PropertyMock(return_value=Mock()))
+@patch.object(WorkItemTypeSelectionField, 'selection', PropertyMock(return_value=Mock()))
+@patch.object(SummaryField, 'value', PropertyMock(return_value='summary text'))
 @pytest.mark.asyncio
 async def test_validate_required_fields_description_is_required_and_not_set(
     app, create_metadata_without_editable_reporter
@@ -1390,11 +2231,16 @@ async def test_save_button_status_after_description_update(
 
 
 @pytest.mark.parametrize('validate_required_fields', [True, False])
-@patch.object(CreateWorkItemProjectSelectionInput, 'selection', PropertyMock(return_value=None))
+@patch.object(AddWorkItemScreen, '_retrieve_applicable_status_codes')
+@patch.object(AddWorkItemScreen, '_fetch_issue_create_metadata')
 @patch.object(AddWorkItemScreen, '_validate_required_fields')
 @pytest.mark.asyncio
 async def test_save_button_status_after_issue_type_selection(
-    validate_required_fields_mock: Mock, validate_required_fields: bool, app
+    validate_required_fields_mock: Mock,
+    fetch_issue_create_metadata_mock: AsyncMock,
+    retrieve_applicable_status_codes_mock: AsyncMock,
+    validate_required_fields: bool,
+    app,
 ):
     # GIVEN
     app.config.create_additional_fields_ignore_ids = []
@@ -1408,6 +2254,8 @@ async def test_save_button_status_after_issue_type_selection(
         screen.handle_issue_type_selection()
         # THEN
         assert screen.save_button.disabled is not validate_required_fields
+        fetch_issue_create_metadata_mock.assert_called_once()
+        retrieve_applicable_status_codes_mock.assert_called_once()
 
 
 @pytest.mark.parametrize('validate_required_fields', [True, False])
@@ -1433,6 +2281,347 @@ async def test_save_button_status_after_project_selection(
         screen.handle_project_selection()
         # THEN
         assert screen.save_button.disabled is not validate_required_fields
+
+
+@patch.object(AddWorkItemScreen, '_fetch_sprints_in_project')
+@patch.object(AddWorkItemScreen, 'fetch_available_issue_types')
+@pytest.mark.asyncio
+async def test_fetch_sprints_in_project_not_called_when_project_selection_is_none(
+    fetch_available_issue_types_mock: Mock,
+    fetch_sprints_in_project_mock: Mock,
+    app,
+):
+    # GIVEN
+    app.config.create_additional_fields_ignore_ids = []
+    app.config.enable_creating_additional_fields = True
+    fetch_available_issue_types_mock.return_value = None
+    fetch_sprints_in_project_mock.return_value = None
+    async with app.run_test() as pilot:
+        screen = AddWorkItemScreen(project_key='TEST')
+        await app.push_screen(screen)
+        await pilot.pause()
+        screen.project_selector.value = Select.NULL
+        # WHEN
+        screen.handle_project_selection()
+        # THEN
+        fetch_sprints_in_project_mock.assert_not_called()
+        fetch_available_issue_types_mock.assert_called_with(None)
+
+
+@patch.object(AddWorkItemScreen, '_fetch_sprints_in_project')
+@patch.object(AddWorkItemScreen, 'fetch_available_issue_types')
+@pytest.mark.asyncio
+async def test_fetch_sprints_in_project_called_when_project_selection_is_not_none(
+    fetch_available_issue_types_mock: Mock,
+    fetch_sprints_in_project_mock: Mock,
+    app,
+):
+    # GIVEN
+    app.config.create_additional_fields_ignore_ids = []
+    app.config.enable_creating_additional_fields = True
+    fetch_available_issue_types_mock.return_value = None
+    fetch_sprints_in_project_mock.return_value = None
+    async with app.run_test() as pilot:
+        screen = AddWorkItemScreen(project_key='TEST')
+        await app.push_screen(screen)
+        await pilot.pause()
+        screen.project_selector.projects = {
+            'projects': [Project(id='1', key='TEST', name='Project 1')],
+            'selection': 'TEST',
+        }
+        # WHEN
+        screen.handle_project_selection()
+        # THEN
+        fetch_sprints_in_project_mock.assert_called_with('TEST')
+        fetch_available_issue_types_mock.assert_called_with('TEST')
+
+
+@patch.object(JiraApp, 'session', PropertyMock(return_value={}))
+@patch.object(APIController, 'get_project_sprints')
+@patch.object(AddWorkItemScreen, 'fetch_available_issue_types')
+@patch.object(AddWorkItemScreen, 'fetch_available_projects')
+@pytest.mark.asyncio
+async def test_fetch_sprints_in_project_with_no_sprints_in_session(
+    fetch_available_projects_mock: Mock,
+    fetch_available_issue_types_mock: AsyncMock,
+    get_project_sprints_mock: Mock,
+    app: JiraApp,
+):
+    # GIVEN
+    app.config.create_additional_fields_ignore_ids = []
+    fetch_available_issue_types_mock.return_value = None
+    fetch_available_projects_mock.return_value = None
+    get_project_sprints_mock.return_value = APIControllerResponse(result=[])
+    async with app.run_test() as pilot:
+        screen = AddWorkItemScreen(project_key='TEST')
+        await app.push_screen(screen)
+        await pilot.pause()
+        # WHEN
+        await screen._fetch_sprints_in_project('P1')
+        # THEN
+        fetch_available_projects_mock.assert_called_once()
+        fetch_available_issue_types_mock.assert_called_once()
+        get_project_sprints_mock.assert_called_once()
+
+
+@patch.object(JiraApp, 'session', PropertyMock(return_value={'P2': []}))
+@patch.object(APIController, 'get_project_sprints')
+@patch.object(AddWorkItemScreen, 'fetch_available_issue_types')
+@patch.object(AddWorkItemScreen, 'fetch_available_projects')
+@pytest.mark.asyncio
+async def test_fetch_sprints_in_project_with_no_project_sprints_in_session(
+    fetch_available_projects_mock: Mock,
+    fetch_available_issue_types_mock: AsyncMock,
+    get_project_sprints_mock: Mock,
+    app: JiraApp,
+):
+    # GIVEN
+    app.config.create_additional_fields_ignore_ids = []
+    fetch_available_issue_types_mock.return_value = None
+    fetch_available_projects_mock.return_value = None
+    get_project_sprints_mock.return_value = APIControllerResponse(result=[])
+    async with app.run_test() as pilot:
+        screen = AddWorkItemScreen(project_key='P1')
+        await app.push_screen(screen)
+        await pilot.pause()
+        # WHEN
+        await screen._fetch_sprints_in_project('P1')
+        # THEN
+        fetch_available_projects_mock.assert_called_once()
+        fetch_available_issue_types_mock.assert_called_once()
+        get_project_sprints_mock.assert_called_once()
+
+
+@patch.object(JiraApp, 'session', PropertyMock(return_value={}))
+@patch.object(APIController, 'get_project_sprints')
+@patch.object(AddWorkItemScreen, 'fetch_available_issue_types')
+@patch.object(AddWorkItemScreen, 'fetch_available_projects')
+@pytest.mark.asyncio
+async def test_fetch_sprints_in_project_without_project_key(
+    fetch_available_projects_mock: Mock,
+    fetch_available_issue_types_mock: AsyncMock,
+    get_project_sprints_mock: Mock,
+    app: JiraApp,
+):
+    # GIVEN
+    app.config.create_additional_fields_ignore_ids = []
+    fetch_available_issue_types_mock.return_value = None
+    fetch_available_projects_mock.return_value = None
+    get_project_sprints_mock.return_value = APIControllerResponse(result=[])
+    async with app.run_test() as pilot:
+        screen = AddWorkItemScreen(project_key='TEST')
+        await app.push_screen(screen)
+        await pilot.pause()
+        # WHEN
+        await screen._fetch_sprints_in_project('')
+        # THEN
+        fetch_available_projects_mock.assert_called_once()
+        fetch_available_issue_types_mock.assert_called_once()
+        get_project_sprints_mock.assert_not_called()
+
+
+@patch.object(APIController, 'get_project_sprints')
+@patch.object(AddWorkItemScreen, 'fetch_available_issue_types')
+@patch.object(AddWorkItemScreen, 'fetch_available_projects')
+@pytest.mark.asyncio
+async def test_fetch_sprints_in_project_with_no_project_sprints_in_session_fetching_returns_sprints(
+    fetch_available_projects_mock: Mock,
+    fetch_available_issue_types_mock: AsyncMock,
+    get_project_sprints_mock: Mock,
+    app: JiraApp,
+):
+    # GIVEN
+    app.config.create_additional_fields_ignore_ids = []
+    fetch_available_issue_types_mock.return_value = None
+    fetch_available_projects_mock.return_value = None
+    app.session.sprints = {}
+    get_project_sprints_mock.return_value = APIControllerResponse(
+        result=[
+            AgileSprint(
+                id=37,
+                name='sprint 1',
+                state=AgileSprintState.ACTIVE,
+                goal='sprint 1 goal',
+                start_date=datetime.fromisoformat('2015-04-11T15:22:00.000+10:00'),
+                end_date=datetime.fromisoformat('2015-04-20T01:22:00.000+10:00'),
+                complete_date=datetime.fromisoformat('2015-04-20T11:04:00.000+10:00'),
+                origin_board_id=84,
+                origin_board_name='scrum board',
+            )
+        ]
+    )
+    async with app.run_test() as pilot:
+        screen = AddWorkItemScreen(project_key='P1')
+        await app.push_screen(screen)
+        await pilot.pause()
+        # WHEN
+        await screen._fetch_sprints_in_project('P1')
+        # THEN
+        fetch_available_projects_mock.assert_called_once()
+        fetch_available_issue_types_mock.assert_called_once()
+        get_project_sprints_mock.assert_called_once()
+        assert app.session.sprints.get('P1') == [
+            AgileSprint(
+                id=37,
+                name='sprint 1',
+                state=AgileSprintState.ACTIVE,
+                goal='sprint 1 goal',
+                start_date=datetime.fromisoformat('2015-04-11T15:22:00.000+10:00'),
+                end_date=datetime.fromisoformat('2015-04-20T01:22:00.000+10:00'),
+                complete_date=datetime.fromisoformat('2015-04-20T11:04:00.000+10:00'),
+                origin_board_id=84,
+                origin_board_name='scrum board',
+            )
+        ]
+        app.session.clear()
+
+
+@patch.object(APIController, 'get_project_sprints')
+@patch.object(AddWorkItemScreen, 'fetch_available_issue_types')
+@patch.object(AddWorkItemScreen, 'fetch_available_projects')
+@pytest.mark.asyncio
+async def test_fetch_sprints_in_project_with_sprints_in_session_fetching_returns_sprints(
+    fetch_available_projects_mock: Mock,
+    fetch_available_issue_types_mock: AsyncMock,
+    get_project_sprints_mock: Mock,
+    app: JiraApp,
+):
+    # GIVEN
+    app.config.create_additional_fields_ignore_ids = []
+    fetch_available_issue_types_mock.return_value = None
+    fetch_available_projects_mock.return_value = None
+    app.session.sprints = {
+        'P2': [
+            AgileSprint(
+                id=10,
+                name='sprint 10',
+                state=AgileSprintState.ACTIVE,
+                goal='sprint 10 goal',
+                start_date=datetime.fromisoformat('2015-04-11T15:22:00.000+10:00'),
+                end_date=datetime.fromisoformat('2015-04-20T01:22:00.000+10:00'),
+                complete_date=datetime.fromisoformat('2015-04-20T11:04:00.000+10:00'),
+                origin_board_id=1,
+                origin_board_name='scrum board',
+            )
+        ]
+    }
+    get_project_sprints_mock.return_value = APIControllerResponse(
+        result=[
+            AgileSprint(
+                id=37,
+                name='sprint 1',
+                state=AgileSprintState.ACTIVE,
+                goal='sprint 1 goal',
+                start_date=datetime.fromisoformat('2015-04-11T15:22:00.000+10:00'),
+                end_date=datetime.fromisoformat('2015-04-20T01:22:00.000+10:00'),
+                complete_date=datetime.fromisoformat('2015-04-20T11:04:00.000+10:00'),
+                origin_board_id=84,
+                origin_board_name='scrum board',
+            )
+        ]
+    )
+    async with app.run_test() as pilot:
+        screen = AddWorkItemScreen(project_key='P1')
+        await app.push_screen(screen)
+        await pilot.pause()
+        # WHEN
+        await screen._fetch_sprints_in_project('P1')
+        # THEN
+        fetch_available_projects_mock.assert_called_once()
+        fetch_available_issue_types_mock.assert_called_once()
+        get_project_sprints_mock.assert_called_once()
+        assert app.session.sprints.get('P1') == [
+            AgileSprint(
+                id=37,
+                name='sprint 1',
+                state=AgileSprintState.ACTIVE,
+                goal='sprint 1 goal',
+                start_date=datetime.fromisoformat('2015-04-11T15:22:00.000+10:00'),
+                end_date=datetime.fromisoformat('2015-04-20T01:22:00.000+10:00'),
+                complete_date=datetime.fromisoformat('2015-04-20T11:04:00.000+10:00'),
+                origin_board_id=84,
+                origin_board_name='scrum board',
+            )
+        ]
+        assert app.session.sprints.get('P2') == [
+            AgileSprint(
+                id=10,
+                name='sprint 10',
+                state=AgileSprintState.ACTIVE,
+                goal='sprint 10 goal',
+                start_date=datetime.fromisoformat('2015-04-11T15:22:00.000+10:00'),
+                end_date=datetime.fromisoformat('2015-04-20T01:22:00.000+10:00'),
+                complete_date=datetime.fromisoformat('2015-04-20T11:04:00.000+10:00'),
+                origin_board_id=1,
+                origin_board_name='scrum board',
+            )
+        ]
+        app.session.clear()
+
+
+@patch.object(AddWorkItemScreen, 'fetch_available_issue_types')
+@patch.object(AddWorkItemScreen, 'fetch_available_projects')
+@pytest.mark.asyncio
+async def test_get_sprints_in_project_without_project_key(
+    fetch_available_projects_mock: Mock,
+    fetch_available_issue_types_mock: AsyncMock,
+    app: JiraApp,
+):
+    # GIVEN
+    async with app.run_test() as pilot:
+        screen = AddWorkItemScreen(project_key='P1')
+        await app.push_screen(screen)
+        await pilot.pause()
+        # WHEN
+        result = await screen._get_sprints_in_project('')
+        # THEN
+        assert result == []
+
+
+@pytest.mark.parametrize(
+    'sprints_in_session, expected_result',
+    [
+        (
+            {
+                'P1': [
+                    AgileSprint(
+                        id=10,
+                        name='sprint 10',
+                        state=AgileSprintState.ACTIVE,
+                        goal='sprint 10 goal',
+                        start_date=datetime.fromisoformat('2015-04-11T15:22:00.000+10:00'),
+                        end_date=datetime.fromisoformat('2015-04-20T01:22:00.000+10:00'),
+                        complete_date=datetime.fromisoformat('2015-04-20T11:04:00.000+10:00'),
+                        origin_board_id=1,
+                        origin_board_name='scrum board',
+                    )
+                ]
+            },
+            [('(ACTIVE) scrum board - sprint 10', '10')],
+        ),
+        ({}, []),
+    ],
+)
+@patch.object(AddWorkItemScreen, 'fetch_available_issue_types')
+@patch.object(AddWorkItemScreen, 'fetch_available_projects')
+@pytest.mark.asyncio
+async def test_get_sprints_in_project(
+    fetch_available_projects_mock: Mock,
+    fetch_available_issue_types_mock: AsyncMock,
+    sprints_in_session,
+    expected_result,
+    app: JiraApp,
+):
+    # GIVEN
+    async with app.run_test() as pilot:
+        screen = AddWorkItemScreen(project_key='P1')
+        await app.push_screen(screen)
+        await pilot.pause()
+        app.session.sprints = sprints_in_session
+        # WHEN
+        result = await screen._get_sprints_in_project('P1')
+        # THEN
+        assert result == expected_result
 
 
 @pytest.mark.asyncio
@@ -1652,3 +2841,328 @@ async def test_format_field_value_fallback(app):
         result = screen._format_field_value('field_a', 'test1', metadata)
         # THEN
         assert result == 'test1'
+
+
+@patch.object(APIController, 'search_issues')
+@pytest.mark.asyncio
+async def test_search_work_items_with_empty_query_term(search_issues_mock: AsyncMock, app):
+    # GIVEN
+    async with app.run_test() as pilot:
+        screen = AddWorkItemScreen(project_key='TEST')
+        await app.push_screen(screen)
+        await pilot.pause()
+        # WHEN
+        result = await screen._search_work_items('')
+        # THEN
+        assert result is None
+        search_issues_mock.assert_not_called()
+
+
+@patch.object(AddWorkItemScreen, '_use_advanced_full_text_search')
+@patch.object(APIController, 'search_issues')
+@pytest.mark.asyncio
+async def test_search_work_items_with_advanced_search_disabled_no_project_selected(
+    search_issues_mock: AsyncMock,
+    use_advanced_full_text_search_mock: Mock,
+    jira_issues,
+    app,
+):
+    # GIVEN
+    use_advanced_full_text_search_mock.return_value = False
+    search_issues_mock.return_value = APIControllerResponse(
+        result=JiraIssueSearchResponse(issues=jira_issues)
+    )
+    async with app.run_test() as pilot:
+        screen = AddWorkItemScreen(project_key='')
+        await app.push_screen(screen)
+        await pilot.pause()
+        # WHEN
+        result = await screen._search_work_items('test')
+        # THEN
+        assert screen.project_selector.selection is None
+        assert result == jira_issues
+        search_issues_mock.assert_called_once_with(
+            jql_query='summary ~ "test" OR description ~ "test" OR workItemKey ~ "test"',
+            fields=['id', 'key', 'summary'],
+        )
+
+
+@patch.object(AddWorkItemScreen, '_use_advanced_full_text_search')
+@patch.object(APIController, 'search_issues')
+@pytest.mark.asyncio
+async def test_search_work_items_with_advanced_search_disabled_no_project_selected_nothing_found(
+    search_issues_mock: AsyncMock,
+    use_advanced_full_text_search_mock: Mock,
+    jira_issues,
+    app,
+):
+    # GIVEN
+    use_advanced_full_text_search_mock.return_value = False
+    search_issues_mock.return_value = APIControllerResponse(result=None)
+    async with app.run_test() as pilot:
+        screen = AddWorkItemScreen(project_key='')
+        await app.push_screen(screen)
+        await pilot.pause()
+        # WHEN
+        result = await screen._search_work_items('test')
+        # THEN
+        assert screen.project_selector.selection is None
+        assert result is None
+        search_issues_mock.assert_called_once_with(
+            jql_query='summary ~ "test" OR description ~ "test" OR workItemKey ~ "test"',
+            fields=['id', 'key', 'summary'],
+        )
+
+
+@patch.object(AddWorkItemScreen, '_use_advanced_full_text_search')
+@patch.object(APIController, 'search_issues')
+@pytest.mark.asyncio
+async def test_search_work_items_with_advanced_search_enabled_no_project_selected(
+    search_issues_mock: AsyncMock,
+    use_advanced_full_text_search_mock: Mock,
+    jira_issues,
+    app,
+):
+    # GIVEN
+    use_advanced_full_text_search_mock.return_value = True
+    search_issues_mock.return_value = APIControllerResponse(
+        result=JiraIssueSearchResponse(issues=jira_issues)
+    )
+    async with app.run_test() as pilot:
+        screen = AddWorkItemScreen(project_key='')
+        await app.push_screen(screen)
+        await pilot.pause()
+        # WHEN
+        result = await screen._search_work_items('test')
+        # THEN
+        assert screen.project_selector.selection is None
+        assert result == jira_issues
+        search_issues_mock.assert_called_once_with(
+            jql_query='text ~ "test" OR workItemKey ~ "test"',
+            fields=['id', 'key', 'summary'],
+        )
+
+
+@patch.object(AddWorkItemScreen, '_use_advanced_full_text_search')
+@patch.object(APIController, 'get_issue_types_for_project')
+@patch.object(APIController, 'search_projects')
+@patch.object(APIController, 'search_issues')
+@pytest.mark.asyncio
+async def test_search_work_items_with_advanced_search_disabled_project_selected(
+    search_issues_mock: AsyncMock,
+    search_projects_mock: AsyncMock,
+    get_issue_types_for_project_mock: AsyncMock,
+    use_advanced_full_text_search_mock: Mock,
+    jira_issues,
+    app,
+):
+    # GIVEN
+    use_advanced_full_text_search_mock.return_value = False
+    search_issues_mock.return_value = APIControllerResponse(
+        result=JiraIssueSearchResponse(issues=jira_issues)
+    )
+    search_projects_mock.return_value = APIControllerResponse(
+        result=[Project('1', 'Project 1', 'P1')]
+    )
+    get_issue_types_for_project_mock.return_value = APIControllerResponse(result=[])
+    async with app.run_test() as pilot:
+        screen = AddWorkItemScreen(project_key='P1')
+        await app.push_screen(screen)
+        await pilot.pause()
+        # WHEN
+        result = await screen._search_work_items('test')
+        # THEN
+        assert screen.project_selector.selection == 'P1'
+        assert result == jira_issues
+        search_issues_mock.assert_called_once_with(
+            jql_query='(summary ~ "test" OR description ~ "test" OR workItemKey ~ "test") AND (spaceJira = "P1")',
+            fields=['id', 'key', 'summary'],
+        )
+
+
+@patch.object(AddWorkItemScreen, '_use_advanced_full_text_search')
+@patch.object(APIController, 'get_issue_types_for_project')
+@patch.object(APIController, 'search_projects')
+@patch.object(APIController, 'search_issues')
+@pytest.mark.asyncio
+async def test_search_work_items_with_advanced_search_enabled_project_selected(
+    search_issues_mock: AsyncMock,
+    search_projects_mock: AsyncMock,
+    get_issue_types_for_project_mock: AsyncMock,
+    use_advanced_full_text_search_mock: Mock,
+    jira_issues,
+    app,
+):
+    # GIVEN
+    use_advanced_full_text_search_mock.return_value = True
+    search_issues_mock.return_value = APIControllerResponse(
+        result=JiraIssueSearchResponse(issues=jira_issues)
+    )
+    search_projects_mock.return_value = APIControllerResponse(
+        result=[Project('1', 'Project 1', 'P1')]
+    )
+    get_issue_types_for_project_mock.return_value = APIControllerResponse(result=[])
+    async with app.run_test() as pilot:
+        screen = AddWorkItemScreen(project_key='P1')
+        await app.push_screen(screen)
+        await pilot.pause()
+        # WHEN
+        result = await screen._search_work_items('test')
+        # THEN
+        assert screen.project_selector.selection == 'P1'
+        assert result == jira_issues
+        search_issues_mock.assert_called_once_with(
+            jql_query='(text ~ "test" OR workItemKey ~ "test") AND (spaceJira = "P1")',
+            fields=['id', 'key', 'summary'],
+        )
+
+
+@patch.object(APIController, 'get_project_statuses')
+@pytest.mark.asyncio
+async def test_retrieve_applicable_status_codes_without_project_and_type(
+    get_project_statuses_mock: AsyncMock,
+    app,
+):
+    # GIVEN
+    async with app.run_test() as pilot:
+        screen = AddWorkItemScreen(project_key='TEST', reporter_account_id='user123')
+        screen.dismiss = Mock()
+        await app.push_screen(screen)
+        await pilot.pause()
+        # WHEN
+        await screen._retrieve_applicable_status_codes('', '')
+        # THEN
+        assert screen.status_selector._options == [('', Select.NULL)]
+        get_project_statuses_mock.assert_not_called()
+
+
+@patch.object(APIController, 'get_project_statuses')
+@pytest.mark.asyncio
+async def test_retrieve_applicable_status_codes_with_project_and_type_no_statuses_found(
+    get_project_statuses_mock: AsyncMock,
+    app,
+):
+    # GIVEN
+    get_project_statuses_mock.return_value = APIControllerResponse(result=None)
+    async with app.run_test() as pilot:
+        screen = AddWorkItemScreen(project_key='TEST', reporter_account_id='user123')
+        screen.dismiss = Mock()
+        await app.push_screen(screen)
+        await pilot.pause()
+        # WHEN
+        await screen._retrieve_applicable_status_codes('P1', '1')
+        # THEN
+        assert screen.status_selector._options == [('', Select.NULL)]
+        get_project_statuses_mock.assert_called_once_with('P1')
+
+
+@patch.object(APIController, 'get_project_statuses')
+@pytest.mark.asyncio
+async def test_retrieve_applicable_status_codes_with_project_and_type_statuses_found(
+    get_project_statuses_mock: AsyncMock,
+    app,
+):
+    # GIVEN
+    get_project_statuses_mock.return_value = APIControllerResponse(
+        result={'1': {'issue_type_statuses': [IssueStatus(id='1', name='Todo')]}}
+    )
+    async with app.run_test() as pilot:
+        screen = AddWorkItemScreen(project_key='TEST', reporter_account_id='user123')
+        screen.dismiss = Mock()
+        await app.push_screen(screen)
+        await pilot.pause()
+        # WHEN
+        await screen._retrieve_applicable_status_codes('P1', '1')
+        # THEN
+        assert screen.status_selector._options == [('', Select.NULL), ('Todo', '1')]
+        get_project_statuses_mock.assert_called_once_with('P1')
+
+
+@patch.object(AddWorkItemScreen, 'fetch_available_issue_types')
+@patch.object(AddWorkItemScreen, 'fetch_available_projects')
+@pytest.mark.asyncio
+async def test_press_cancel_dismisses_screen_without_data(
+    fetch_available_projects_mock: AsyncMock,
+    fetch_available_issue_types_mock: AsyncMock,
+    app,
+):
+    # GIVEN
+    fetch_available_projects_mock.return_value = APIControllerResponse(
+        result=[Project(id='1', name='P1', key='P1')]
+    )
+    fetch_available_issue_types_mock.return_value = APIControllerResponse(
+        result=[IssueType(id='1', name='Task')]
+    )
+    async with app.run_test() as pilot:
+        screen = AddWorkItemScreen(project_key='TEST', reporter_account_id='user123')
+        screen.dismiss = Mock()
+        await app.push_screen(screen)
+        # WHEN
+        await pilot.press('tab')
+        await pilot.press('tab')
+        await pilot.press('tab')
+        await pilot.press('tab')
+        await pilot.press('tab')
+        await pilot.press('tab')
+        await pilot.press('tab')
+        await pilot.press('tab')
+        await pilot.press('tab')
+        await pilot.press('tab')
+        await pilot.press('escape')
+        await pilot.press('tab')
+        await pilot.press('enter')
+        # THEN
+        dismiss_args = screen.dismiss.call_args[0][0]
+        assert len(dismiss_args.keys()) == 0
+
+
+@patch.object(APIController, 'get_issue_create_metadata')
+@patch.object(TextAreaTabbedContent, '_edit_text_content')
+@patch.object(AddWorkItemScreen, 'fetch_available_issue_types')
+@patch.object(AddWorkItemScreen, 'fetch_available_projects')
+@pytest.mark.asyncio
+async def test_press_edit_on_description_widget_calls_edit_text_content(
+    fetch_available_projects_mock: AsyncMock,
+    fetch_available_issue_types_mock: AsyncMock,
+    edit_text_content_mock: Mock,
+    get_issue_create_metadata_mock: AsyncMock,
+    app,
+):
+    # GIVEN
+    fetch_available_projects_mock.return_value = APIControllerResponse(
+        result=[Project(id='1', name='P1', key='P1')]
+    )
+    fetch_available_issue_types_mock.return_value = APIControllerResponse(
+        result=[IssueType(id='1', name='Task')]
+    )
+    get_issue_create_metadata_mock.return_value = APIControllerResponse(
+        result={
+            'fields': [
+                {
+                    'fieldId': 'description',
+                    'name': 'Description',
+                    'required': True,
+                    'operations': ['set'],
+                },
+            ]
+        }
+    )
+    async with app.run_test() as pilot:
+        screen = AddWorkItemScreen(project_key='P1', reporter_account_id='user123')
+        screen.dismiss = Mock()
+        await app.push_screen(screen)
+        # WHEN
+        await pilot.press('tab')
+        await pilot.press('tab')
+        await pilot.press('tab')
+        await pilot.press('tab')
+        await pilot.press('tab')
+        await pilot.press('a')
+        await pilot.press('tab')
+        await pilot.press('b')
+        await pilot.press('tab')
+        await pilot.press('tab')
+        await pilot.press('tab')
+        await pilot.press('ctrl+e')
+        # THEN
+        edit_text_content_mock.assert_called_once_with('')

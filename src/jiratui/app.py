@@ -10,12 +10,13 @@ from textual.binding import Binding
 from jiratui.api_controller.controller import APIController, APIControllerResponse
 from jiratui.config import CONFIGURATION, ApplicationConfiguration
 from jiratui.constants import LOGGER_NAME
-from jiratui.files import get_log_file
 from jiratui.models import JiraServerInfo
-from jiratui.widgets.config_info import ConfigFileScreen
-from jiratui.widgets.quit import QuitScreen
-from jiratui.widgets.screens import MainScreen
-from jiratui.widgets.server_info import ServerInfoScreen
+from jiratui.utils.logging import JiraTUILogger
+from jiratui.utils.session import ApplicationSession
+from jiratui.widgets.screen import MainScreen
+from jiratui.widgets.screens.config import ConfigFileScreen
+from jiratui.widgets.screens.quit import QuitScreen
+from jiratui.widgets.screens.server import ServerInfoScreen
 
 
 class JiraApp(App):
@@ -26,7 +27,7 @@ class JiraApp(App):
 
     TITLE = 'JiraTUI'
     BINDINGS = [
-        Binding(key='f1,ctrl+question_mark,ctrl+shift+slash', action='help', description='Help'),
+        Binding(key='f1,ctrl+question_mark,ctrl+shift+slash', action='help', description='?'),
         Binding(
             key='f2',
             action='server_info',
@@ -42,7 +43,7 @@ class JiraApp(App):
         Binding(
             key='ctrl+q',
             action='quit',
-            description='Quit',
+            description='\U000023fb',
             key_display='^q',
             tooltip='Quit',
             show=True,
@@ -76,6 +77,10 @@ class JiraApp(App):
         super().__init__()
         self.config = settings
         CONFIGURATION.set(settings)
+
+        # set the session object
+        self.__session = ApplicationSession()
+
         self.api = APIController()  # required so screens can have access to the API
 
         self.initial_project_key: str | None = None
@@ -101,9 +106,11 @@ class JiraApp(App):
         )
 
         self.focus_item_on_startup: int | None = focus_item_on_startup
-
         self.server_info: JiraServerInfo | None = None
         self._setup_logging()
+        self.logger = JiraTUILogger(
+            logging.getLogger(LOGGER_NAME), CONFIGURATION.get().enable_logging
+        )
         self._setup_theme(user_theme)
 
     def _setup_theme(self, user_theme: str | None = None) -> None:
@@ -117,6 +124,10 @@ class JiraApp(App):
                 self.theme = self.DEFAULT_THEME
         else:
             self.theme = self.DEFAULT_THEME
+
+    @property
+    def session(self) -> ApplicationSession:
+        return self.__session
 
     async def on_mount(self) -> None:
         self._set_application_title()
@@ -132,8 +143,11 @@ class JiraApp(App):
             )
         )
 
+    def on_unmount(self) -> None:
+        self.__session.clear()
+
     async def action_help(self) -> None:
-        from jiratui.widgets.help import HelpScreen
+        from jiratui.widgets.screens.help import HelpScreen
 
         # get the widget that is currently focused
         focused = self.focused
@@ -200,28 +214,33 @@ class JiraApp(App):
                 self.run_worker(self._set_application_title_using_server_info())
 
     def _setup_logging(self) -> None:
-        self.logger = logging.getLogger(LOGGER_NAME)
-        self.logger.setLevel(CONFIGURATION.get().log_level or logging.WARNING)
+        log_level = CONFIGURATION.get().log_level or logging.WARNING
+        base_logger = logging.getLogger(LOGGER_NAME)
+        base_logger.setLevel(log_level)
 
+        log_file = None
         if jira_tui_log_file := os.getenv('JIRA_TUI_LOG_FILE'):
             log_file = Path(jira_tui_log_file).resolve()
         elif config_log_file := CONFIGURATION.get().log_file:
-            log_file = Path(config_log_file).resolve()
-        else:
-            log_file = get_log_file()
+            log_file = Path(str(config_log_file)).resolve()
 
-        try:
-            fh = logging.FileHandler(log_file)
-        except Exception:
-            pass
-        else:
-            fh.setLevel(CONFIGURATION.get().log_level or logging.WARNING)
-            fh.setFormatter(
-                JsonFormatter(
-                    '%(asctime)s %(levelname)s %(message)s %(lineno)s %(module)s %(pathname)s '
+        handlers = []
+
+        if log_file:
+            try:
+                fh = logging.FileHandler(log_file)
+            except Exception:
+                pass
+            else:
+                fh.setLevel(log_level)
+                fh.setFormatter(
+                    JsonFormatter(
+                        '%(asctime)s %(levelname)s %(message)s %(lineno)s %(module)s %(pathname)s '
+                    )
                 )
-            )
-            self.logger.addHandler(fh)
+                handlers.append(fh)
+
+        logging.basicConfig(level=log_level, handlers=handlers)
 
 
 if __name__ == '__main__':
