@@ -115,7 +115,7 @@ class BaseModel:
 
 @dataclass
 class Project(BaseModel):
-    """A Jira project."""
+    """A Jira project (aka. Space)."""
 
     id: str
     name: str
@@ -143,7 +143,7 @@ class IssueStatus(BaseModel):
 
 @dataclass
 class IssueType(BaseModel):
-    """The type of work item."""
+    """The type of a work item."""
 
     id: str
     name: str
@@ -258,8 +258,14 @@ class RelatedJiraIssue(BaseModel):
         return self.priority.name if self.priority else ''
 
     def cleaned_summary(self, max_length: int | None = None) -> str:
-        if max_length is not None:
-            return f'{self.summary.strip()[:max_length]}...'
+        if max_length is not None and max_length > 0:
+            if (stripped_summary := self.summary.strip()) and len(stripped_summary) > max_length:
+                suffix = '...'
+                end_idx = max_length - len(suffix)
+                if max_length <= len(suffix):
+                    suffix = ''
+                    end_idx = max_length
+                return f'{stripped_summary[:end_idx]}{suffix}'
         return self.summary.strip()
 
     def display_status(self) -> str:
@@ -280,6 +286,8 @@ class TimeTracking(BaseModel):
 
 @dataclass
 class Attachment(BaseModel):
+    """An attachment for a work item."""
+
     id: str
     filename: str
     mime_type: str
@@ -316,16 +324,9 @@ class Attachment(BaseModel):
 
 
 @dataclass
-class JiraSprint(BaseModel):
-    """The sprint of a work item."""
-
-    id: str
-    name: str
-    active: bool
-
-
-@dataclass
 class JiraBaseIssue(BaseModel):
+    """The minimal information required for a work item in Jira."""
+
     id: str
     key: str
 
@@ -348,6 +349,8 @@ class JiraIssueComponent(BaseModel):
 
 @dataclass
 class JiraIssue(JiraBaseIssue):
+    """The details of a work item in Jira."""
+
     summary: str
     status: IssueStatus
     """The [IssueStatus](#jiratui.models.IssueStatus) of the work item."""
@@ -376,8 +379,6 @@ class JiraIssue(JiraBaseIssue):
     labels: list[str] | None = None
     attachments: list[Attachment] | None = None
     """The list of files [Attachment](#jiratui.models.Attachment) of the work item."""
-    sprint: JiraSprint | None = None
-    """The [JiraSprint](#jiratui.models.JiraSprint) of the work item."""
     edit_meta: dict | None = None
     """a dictionary with the issue's edit metadata"""
     custom_fields: dict[str, Any] | None = None
@@ -395,11 +396,14 @@ class JiraIssue(JiraBaseIssue):
         return f'{self.key.strip()} - {self.summary.strip()}'
 
     def cleaned_summary(self, max_length: int | None = None) -> str:
-        if max_length is not None:
-            if (stripped_summary := self.summary.strip()) and len(
-                stripped_summary
-            ) > max_length - 3:
-                return f'{stripped_summary[: max_length - 3]}...'
+        if max_length is not None and max_length > 0:
+            if (stripped_summary := self.summary.strip()) and len(stripped_summary) > max_length:
+                suffix = '...'
+                end_idx = max_length - len(suffix)
+                if max_length <= len(suffix):
+                    suffix = ''
+                    end_idx = max_length
+                return f'{stripped_summary[:end_idx]}{suffix}'
         return self.summary.strip()
 
     def display_status(self) -> str:
@@ -419,16 +423,34 @@ class JiraIssue(JiraBaseIssue):
             return self.assignee.display_name
         return ''
 
+    def show_assignee(self, length: int | None = None) -> str:
+        if self.assignee:
+            if self.assignee.display_name:
+                if length and len(self.assignee.display_name) > length:
+                    return self.assignee.display_name[:length] + '...'
+                return self.assignee.display_name
+            if self.assignee.email:
+                if length and len(self.assignee.email) > length:
+                    return self.assignee.email[:length] + '...'
+                return self.assignee.email
+        return ''
+
+    def show_reporter(self, length: int | None = None) -> str:
+        if self.reporter:
+            if self.reporter.display_name:
+                if length and len(self.reporter.display_name) > length:
+                    return self.reporter.display_name[:length] + '...'
+                return self.reporter.display_name
+            if self.reporter.email:
+                if length and len(self.reporter.email) > length:
+                    return self.reporter.email[:length] + '...'
+                return self.reporter.email
+        return ''
+
     @property
     def work_item_type_name(self) -> str:
         if self.issue_type:
             return self.issue_type.name
-        return ''
-
-    @property
-    def sprint_name(self) -> str:
-        if self.sprint:
-            return self.sprint.name
         return ''
 
     def display_assignee(self) -> str:
@@ -476,7 +498,7 @@ class JiraIssue(JiraBaseIssue):
     @property
     def display_due_date(self) -> str:
         if self.due_date:
-            return datetime.strftime(self.due_date, '%Y-%m-%d')
+            return self.due_date.strftime('%Y-%m-%d')
         return ''
 
     @property
@@ -711,6 +733,15 @@ class JiraUserGroup(BaseModel):
 
 
 @dataclass
+class JiraFilter(BaseModel):
+    """A Jira filter, i.e. a saved JQL search."""
+
+    id: str
+    name: str
+    jql: str | None = None
+
+
+@dataclass
 class JiraMyselfInfo(BaseModel):
     """Information of the user connected to the Jira server used by the application."""
 
@@ -939,7 +970,7 @@ class AgileSprintState(enum.Enum):
 @dataclass
 class AgileBoard(BaseModel):
     """Board details as defined by
-    https://developer.atlassian.com/cloud/jira/software/rest/api-group-board/#api-rest-agile-1-0-board-boardid-sprint-get
+    [api-group-board](https://developer.atlassian.com/cloud/jira/software/rest/api-group-board/#api-rest-agile-1-0-board-boardid-sprint-get)
     """
 
     id: int
@@ -950,7 +981,7 @@ class AgileBoard(BaseModel):
 @dataclass
 class AgileSprint(BaseModel):
     """Sprint details as defined by
-    https://developer.atlassian.com/cloud/jira/software/rest/api-group-board/#api-rest-agile-1-0-board-boardid-sprint-get
+    [api-group-board](https://developer.atlassian.com/cloud/jira/software/rest/api-group-board/#api-rest-agile-1-0-board-boardid-sprint-get)
 
     This model adds a property `origin_board_name` which is not part of the API response.
     """
@@ -958,7 +989,7 @@ class AgileSprint(BaseModel):
     id: int
     name: str
     state: AgileSprintState
-    goal: str
+    goal: str | None = None
     origin_board_id: int | None = None
     origin_board_name: str | None = None
     start_date: datetime | None = None

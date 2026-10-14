@@ -61,12 +61,16 @@ from textual.binding import Binding
 from textual.containers import Center, HorizontalGroup, ItemGrid, Right, Vertical, VerticalScroll
 from textual.message import Message
 from textual.reactive import Reactive, reactive
+from textual.widget import Widget
 from textual.widgets import LoadingIndicator, ProgressBar
 
+from jiratui.actions.constants import SupportedActions
+from jiratui.actions.keys import get_application_key_bindings
 from jiratui.api_controller.controller import APIControllerResponse
 from jiratui.config import CONFIGURATION
 from jiratui.exceptions import UpdateWorkItemException, ValidationError
-from jiratui.models import IssuePriority, JiraIssue, TimeTracking
+from jiratui.models import AgileSprint, IssuePriority, JiraIssue, TimeTracking
+from jiratui.utils.ui_actions import Actionable, UIAction
 from jiratui.utils.work_item_updates import (
     work_item_assignee_has_changed,
     work_item_parent_has_changed,
@@ -74,7 +78,11 @@ from jiratui.utils.work_item_updates import (
     work_item_reporter_has_changed,
 )
 from jiratui.widgets.base import ReadOnlyTextField
-from jiratui.widgets.commons.base import LabelsAutoComplete, MultiUserPickerAutoComplete
+from jiratui.widgets.commons.base import (
+    LabelsAutoComplete,
+    MultiUserPickerAutoComplete,
+    WorkItemKeyAutoComplete,
+)
 from jiratui.widgets.commons.users import JiraUserInput, UsersAutoComplete
 from jiratui.widgets.commons.widgets import (
     DateInputWidget,
@@ -85,6 +93,8 @@ from jiratui.widgets.commons.widgets import (
     NumericInputWidget,
     SelectionWidget,
     SingleUserPickerWidget,
+    SprintSelectionWidget,
+    TeamSelectionWidget,
     TextInputWidget,
     URLWidget,
 )
@@ -94,7 +104,6 @@ from jiratui.widgets.work_item_details.fields import (
     IssueDetailsStatusSelection,
     IssueKeyField,
     IssueParentField,
-    IssueSprintField,
     IssueSummaryField,
     IssueTypeField,
     ProjectIDField,
@@ -116,7 +125,7 @@ class StaticFieldsWidgets(ItemGrid):
     pass
 
 
-class IssueDetailsWidget(Vertical):
+class IssueDetailsWidget(Actionable, Vertical, inherit_bindings=False):  # type:ignore[call-arg]
     """Implements a form to allow the user to view and edit some of the fields associated to a work item.
 
     The widget defines a form for viewing and updating some of the work item's fields. The form includes both static
@@ -131,7 +140,6 @@ class IssueDetailsWidget(Vertical):
     - Priority
     - Key
     - Parent
-    - Sprint
     - Type
     - Project Key
     - Created Date
@@ -154,36 +162,36 @@ class IssueDetailsWidget(Vertical):
     clear_form: Reactive[bool] = reactive(False, always_update=True)
     """Reactive variable to clear the fields in the form."""
 
-    BINDINGS = [
-        ('ctrl+s', 'save_work_item', 'Save'),
+    ACTIONS: list[UIAction] = []
+    # set up the key-bindings based on the configuration selected by the user
+    key_bindings: dict[str, dict] = get_application_key_bindings()
+    for supported_action_id in [
+        SupportedActions.SAVE_CONTENT,
+        SupportedActions.VIEW_WORKLOG,
+        SupportedActions.FLAG_WORK_ITEM,
+        SupportedActions.FOCUS_WORK_ITEM_DETAILS_FILTER_STATUS,
+    ]:
+        data = key_bindings.get(supported_action_id.value, {})
+        ACTIONS.append(
+            UIAction(
+                action=supported_action_id.value,
+                keys=data.get('keys', []),
+                show=data.get('show', False),
+                description=data.get('description'),
+                tooltip=data.get('tooltip', ''),
+            )
+        )
+
+    BINDINGS = [  # type:ignore[assignment]
         Binding(
-            key='x',
-            action='focus_widget("x")',
-            description='Focus the Assignee widget',
-            show=False,
-        ),
-        Binding(
-            key='y',
-            action='focus_widget("y")',
-            description='Focus the Priority widget',
-            show=False,
-        ),
-        Binding(
-            key='z',
-            action='focus_widget("z")',
-            description='Focus the Status widget',
-            show=False,
-        ),
-        Binding(
-            key='ctrl+l, ctrl+t',
-            action='view_worklog',
-            description='Worklog',
-            show=True,
-            key_display='^l',
-        ),
-        Binding(
-            key='ctrl+f', action='flag_work_item', description='Flag', show=True, key_display='^f'
-        ),
+            key=','.join(action.keys),
+            action=action.action,
+            show=action.show,
+            description=action.description or '',
+            tooltip=action.tooltip,
+        )
+        for action in ACTIONS
+        if isinstance(action.action, str)
     ]
 
     @dataclass
@@ -245,10 +253,6 @@ class IssueDetailsWidget(Vertical):
         return self.query_one(IssueParentField)
 
     @property
-    def issue_sprint_field(self) -> IssueSprintField:
-        return self.query_one(IssueSprintField)
-
-    @property
     def issue_resolution_field(self) -> ReadOnlyTextField:
         return self.query_one('#issue_resolution', expect_type=ReadOnlyTextField)
 
@@ -293,19 +297,35 @@ class IssueDetailsWidget(Vertical):
         return self.query_one('#work-item-details-loading-container', expect_type=Center)
 
     @property
-    def content_container(self) -> VerticalScroll:
+    def issue_details_form_container(self) -> VerticalScroll:
         return self.query_one('#issue-details-form', expect_type=VerticalScroll)
+
+    @property
+    def _support_sprint_selection(self) -> bool:
+        return CONFIGURATION.get().cloud
+
+    @property
+    def _use_advanced_full_text_search(self) -> bool:
+        return CONFIGURATION.get().enable_advanced_full_text_search
+
+    @property
+    def _enable_updating_additional_fields(self) -> bool:
+        return CONFIGURATION.get().enable_updating_additional_fields
+
+    @property
+    def _update_additional_fields_ignore_ids(self) -> list[str] | None:
+        return CONFIGURATION.get().update_additional_fields_ignore_ids
 
     def show_loading(self) -> None:
         """Shows the loading indicator and hides content."""
         self.loading_container.display = True
-        self.content_container.display = False
+        self.issue_details_form_container.display = False
         self.work_item_flag_widget.display = False
 
     def hide_loading(self) -> None:
         """Hides the loading indicator and shows content."""
         self.loading_container.display = False
-        self.content_container.display = True
+        self.issue_details_form_container.display = True
 
     def compose(self) -> ComposeResult:
         with Center(id='work-item-details-loading-container') as loading_container:
@@ -313,7 +333,8 @@ class IssueDetailsWidget(Vertical):
             yield LoadingIndicator()
         with Right():
             yield WorkItemFlagField()  # row 0
-        with VerticalScroll(id='issue-details-form'):
+        with VerticalScroll(id='issue-details-form') as user_details_form_container:
+            user_details_form_container.display = False
             with StaticFieldsWidgets():
                 # set widgets in row 1
                 yield IssueSummaryField()  # row 1 - cols 3
@@ -322,7 +343,6 @@ class IssueDetailsWidget(Vertical):
                 yield JiraUserInput(
                     id='edit-work-item-input-assignee',
                     jira_field_key='assignee_account_id',
-                    border_subtitle='(x)',
                     border_title='Assignee',
                 ).add_class(*['cols-3', 'create-update-users-field-widget'])
                 # set widgets in row 3
@@ -331,7 +351,6 @@ class IssueDetailsWidget(Vertical):
                 yield IssueKeyField()
                 # set widgets in row 4
                 yield IssueParentField()
-                yield IssueSprintField()
                 yield IssueTypeField()
                 # set widgets in row 5
                 # this input field contains the id of the Jira user that we can use to update the item's reporter field
@@ -375,13 +394,10 @@ class IssueDetailsWidget(Vertical):
                     extra_classes='cols-2',
                 )
                 # set widgets in row 9 - cols 3
-                # yield WorkItemLabelsField()
                 yield HorizontalGroup(id='time-tracking-container', classes='cols-3')
             yield DynamicFieldsWidgets()  # the container for all the widgets created dynamically
 
     def on_mount(self) -> None:
-        """Initializes the autocomplete fields after mounting."""
-
         assignee_autocomplete = UsersAutoComplete(
             self.assignee_selector,
             self.app.api,  # type:ignore[attr-defined]
@@ -393,7 +409,47 @@ class IssueDetailsWidget(Vertical):
             self.app.api,  # type:ignore[attr-defined]
             id='details-reporter-autocomplete',
         ).add_class(*['cols-3'])
-        self.mount_all([assignee_autocomplete, reporter_autocomplete])
+        work_item_parent_key_autocomplete = WorkItemKeyAutoComplete(
+            self.issue_parent_field,
+            self.app.api,  # type:ignore[attr-defined]
+            work_items_search_function=self._search_work_item_parent_options,
+        ).add_class(*['cols-3'])
+        self.mount_all(
+            [assignee_autocomplete, reporter_autocomplete, work_item_parent_key_autocomplete]
+        )
+        if self.app.config.show_keybinding_hints:  # type:ignore[attr-defined]
+            self.issue_status_selector.border_subtitle = (
+                get_application_key_bindings()
+                .get(SupportedActions.FOCUS_WORK_ITEM_DETAILS_FILTER_STATUS.value, {})
+                .get('keys', [])[0]
+            )
+
+    async def _search_work_item_parent_options(self, query: str) -> list[JiraIssue] | None:
+        """Searches and retrieves work items to fill in the autocomplete suggestions for parent key.
+
+        See Also: https://support.atlassian.com/jira-software-cloud/docs/jql-fields/
+
+        Args:
+            query: the search term to find work items.
+
+        Returns:
+            A list of `JiraIssue` instances of None if it fails to search work items.
+        """
+
+        if query:
+            jql_query = (
+                f'(summary ~ "{query}" OR description ~ "{query}" OR workItemKey ~ "{query}")'
+            )
+            if self._use_advanced_full_text_search:
+                jql_query = f'(text ~ "{query}" OR workItemKey ~ "{query}")'
+            # exclude the source work item and restrict by project
+            jql_query = f'{jql_query} AND (spaceJira = "{self.issue.project.key}") AND workItemKey != "{self.issue.key}"'
+            response: APIControllerResponse = await self.app.api.search_issues(  # type:ignore[attr-defined]
+                jql_query=jql_query, fields=['id', 'key', 'summary']
+            )
+            if response.success and response.result is not None:
+                return response.result.issues
+        return None
 
     async def _search_and_filter_assignees(self, query: str) -> APIControllerResponse:
         # searches and filters users that can be assignees of the work item being edited
@@ -401,27 +457,6 @@ class IssueDetailsWidget(Vertical):
         return await self.app.api.search_users_assignable_to_issue(  # type:ignore[attr-defined]
             issue_key=self._work_item_key, query=query
         )
-
-    def action_focus_widget(self, key: str) -> None:
-        """Focuses a widget depending on the key pressed.
-
-        This will only focus the following widgets:
-        - assignee_selector (key `x`)
-        - priority_selector (key `y`)
-        - issue_status_selector (key `z`)
-
-        Args:
-            key: the key that was pressed.
-
-        Returns:
-            `None`.
-        """
-        if key == 'x':
-            self.screen.set_focus(self.assignee_selector)
-        elif key == 'y':
-            self.screen.set_focus(self.priority_selector)
-        elif key == 'z':
-            self.screen.set_focus(self.issue_status_selector)
 
     def action_flag_work_item(self) -> None:
         """Opens a modal screen to let the user add/remove a flag with an optional comment/note."""
@@ -471,6 +506,10 @@ class IssueDetailsWidget(Vertical):
 
         if self.issue:
             self.app.push_screen(WorkItemWorkLogScreen(self.issue.key, self.issue.time_tracking))
+
+    def action_focus_work_item_details_filter_status(self) -> None:
+        if dropdown := self.issue_status_selector:
+            dropdown.focus()
 
     async def _refresh_work_item_details(self) -> None:
         """Fetches the details of the work item to retrieve the latest changes and update the details form.
@@ -532,7 +571,6 @@ class IssueDetailsWidget(Vertical):
             self.issue_key_field.clear()
             self.project_id_field.clear()
             self.issue_type_field.clear()
-            self.issue_sprint_field.clear()
             self.issue_status_selector.clear()
             self.assignee_selector.clear()
             self.reporter_selector.clear()
@@ -543,7 +581,9 @@ class IssueDetailsWidget(Vertical):
             self._issue_supports_flagging = True
             self.work_item_flag_widget.show = False
             self.time_tracking_container.remove_children()
+            # clear all the dynamically-generated widgets
             self.dynamic_fields_widgets_container.remove_children()
+            self.issue_details_form_container.display = False
 
     def _setup_time_tracking(self, time_tracking_data: TimeTracking | None = None) -> None:
         self.time_tracking_container.remove_children(TimeTrackingWidget)
@@ -608,10 +648,10 @@ class IssueDetailsWidget(Vertical):
 
         if self.issue_parent_field.update_enabled:
             if work_item_parent_has_changed(
-                self.issue.parent_issue_key, self.issue_parent_field.value
+                self.issue.parent_issue_key, self.issue_parent_field.get_value_for_update()
             ):
                 payload[self.issue_parent_field.jira_field_key] = (
-                    self.issue_parent_field.value or None
+                    self.issue_parent_field.get_value_for_update() or None
                 )
 
         if self.assignee_selector.update_enabled:
@@ -639,7 +679,7 @@ class IssueDetailsWidget(Vertical):
                 return None
 
         # process dynamically-generated field widgets; e.g. additional system fields and custom fields
-        if CONFIGURATION.get().enable_updating_additional_fields:
+        if self._enable_updating_additional_fields:
             # process the "dynamic" fields, which include custom and system fields
             for dynamic_widget in self.dynamic_fields_widgets_container.children:
                 if (
@@ -653,6 +693,8 @@ class IssueDetailsWidget(Vertical):
                     and not isinstance(dynamic_widget, LabelsWidget)
                     and not isinstance(dynamic_widget, MultiUserPickerWidget)
                     and not isinstance(dynamic_widget, SingleUserPickerWidget)
+                    and not isinstance(dynamic_widget, SprintSelectionWidget)
+                    and not isinstance(dynamic_widget, TeamSelectionWidget)
                 ):
                     continue
                 if dynamic_widget.value_has_changed:
@@ -666,7 +708,7 @@ class IssueDetailsWidget(Vertical):
                         payload[dynamic_widget.jira_field_key] = value_for_update
         return payload
 
-    async def action_save_work_item(self) -> None:
+    async def action_save_content(self) -> None:
         """Updates the fields of a work item that have changed.
 
         Returns:
@@ -710,7 +752,7 @@ class IssueDetailsWidget(Vertical):
                 self.notify(
                     f'Data validation error: {e}',
                     severity='error',
-                    title='Update Work Item',
+                    title='Validation Error',
                 )
             except Exception as e:
                 self.notify(str(e), severity='error', title='Update Work Item')
@@ -720,9 +762,10 @@ class IssueDetailsWidget(Vertical):
                     issue_was_updated = True
                 else:
                     self.notify(
-                        'The work item was not updated.', severity='error', title='Update Work Item'
+                        f'The work item was not updated: {response.error or ""}',
+                        severity='error',
+                        title='Update Work Item',
                     )
-                    self.notify(response.error, severity='error', title='Update Work Item')
 
         if issue_requires_transition:
             response = await application.api.transition_issue_status(
@@ -838,6 +881,46 @@ class IssueDetailsWidget(Vertical):
             if current_status_id and work_status_codes_options:
                 self.issue_status_selector.value = current_status_id
 
+    async def _fetch_sprints_in_project(self, project_key: str) -> list[AgileSprint] | None:
+        """Retrieves the active/future sprints of a project and updates the data in the application's session.
+
+        This function attempts to get the data from the application's session to avoid making unnecessary API
+        requests. If the session does not have the data then it fetches the sprints from the API and updates the
+        application's session.
+
+        Args:
+            project_key: the key or id of the project/space whose sprints we want to retrieve.
+
+        Returns:
+            A list of AgileSprint with the details of the active and future sprints in the project/space.
+        """
+
+        if not project_key:
+            return None
+
+        sprints: dict[str, list[AgileSprint]] = self._get_sprints_from_application_session()
+
+        sprints_in_project: list[AgileSprint] | None
+        if sprints_in_project := sprints.get(project_key):
+            return sprints_in_project
+
+        # retrieve the project's active/future sprints
+        response: APIControllerResponse = await self.app.api.get_project_sprints(project_key)  # type:ignore[attr-defined]
+        if response.success and (sprints_in_project := response.result):
+            application = cast('JiraApp', self.app)  # type:ignore[name-defined] # noqa: F821
+            if not sprints:
+                application.session.sprints = {project_key: sprints_in_project}
+            else:
+                sprints[project_key] = sprints_in_project
+                application.session.sprints = sprints
+            return sprints_in_project
+
+        return None
+
+    def _get_sprints_from_application_session(self) -> dict[str, list[AgileSprint]]:
+        application = cast('JiraApp', self.app)  # type:ignore[name-defined] # noqa: F821
+        return application.session.get('sprints', {})
+
     def watch_issue(self, work_item: JiraIssue | None) -> None:
         """Updates the form fields with the details of the work item selected by the user.
 
@@ -853,7 +936,7 @@ class IssueDetailsWidget(Vertical):
             work_item: a work item selected by the user in the left-hand side panel.
 
         Returns:
-            None.
+            None
         """
 
         # "reset" the form by setting the value of all its elements to the default
@@ -912,10 +995,9 @@ class IssueDetailsWidget(Vertical):
         self.issue_parent_field.update_enabled = editable_fields.get(
             self.issue_parent_field.jira_field_key
         )
-        self.issue_parent_field.jira_field_is_required = required_fields.get(
+        self.issue_parent_field.is_required = required_fields.get(
             self.issue_parent_field.jira_field_key
         )
-        self.issue_sprint_field.value = work_item.sprint_name
         self.issue_summary_field.value = work_item.summary
         self.issue_summary_field.update_enabled = editable_fields.get(
             self.issue_summary_field.jira_field_key
@@ -932,43 +1014,65 @@ class IssueDetailsWidget(Vertical):
         # check if the work item has been flagged; and show a label at the top with a message for the user
         self.run_worker(self._determine_issue_flagged_status(work_item))
 
-        if CONFIGURATION.get().enable_updating_additional_fields:
-            # add dynamic widgets to support updating additional fields including custom fields and other system fields
+        if self._enable_updating_additional_fields:
+            # add dynamic widgets to support updating custom fields and other system fields
             self.run_worker(self._add_dynamic_widgets(work_item))
 
+        self.issue_details_form_container.display = True
+
     async def _add_dynamic_widgets(self, work_item: JiraIssue) -> None:
-        """Builds and mounts a list of (dynamic) widgets to support updating (some) system and custom field types
+        """Builds and mounts a list of (dynamic) widgets to support updating (some) system and custom field types.
 
         This method sorts the dynamic widgets before mounting them so `MultiUserPickerWidget` instances appear
         first. This ensures that the autocomplete feature for multi-user picker widgets works well in the UI and that
         `Textarea` fields with rendered Markdown are displayed at the bottom.
 
+        The method updates the `DynamicFieldsWidgets` widget by mounting all the dynamic widgets that were created.
+
         Args:
-            work_item: the work item.
+            work_item: the method generates widgets for the system and custom fields of this item.
 
         Returns:
-            None; updates the `DynamicFieldsWidgets` widget.
+            None
         """
 
         # get filter configuration to ignore fields from the dynamic form
-        ignore_filter_ids = CONFIGURATION.get().update_additional_fields_ignore_ids
+        ignore_filter_ids = self._update_additional_fields_ignore_ids
         await self.dynamic_fields_widgets_container.remove_children()
+        dynamic_widgets: list[Widget]
         if dynamic_widgets := create_dynamic_widgets_for_updating_work_item(
-            work_item,
-            ignore_filter_ids=ignore_filter_ids,
+            work_item, ignore_filter_ids=ignore_filter_ids
         ):
             user_picker_widgets: list[MultiUserPickerWidget | SingleUserPickerWidget] = []
-            other_widgets = []
+            other_widgets: list[Widget] = []
+            sprint_selection_widgets: list[SprintSelectionWidget] = []
             for dynamic_widget in dynamic_widgets:
                 if isinstance(dynamic_widget, MultiUserPickerWidget) or isinstance(
                     dynamic_widget, SingleUserPickerWidget
                 ):
                     user_picker_widgets.append(dynamic_widget)
+                elif isinstance(dynamic_widget, SprintSelectionWidget):
+                    sprint_selection_widgets.append(dynamic_widget)
                 else:
                     other_widgets.append(dynamic_widget)
-            sorted_widgets = user_picker_widgets + other_widgets
+
+            sorted_widgets = user_picker_widgets + sprint_selection_widgets + other_widgets
+
             # mount the dynamic widgets
             await self.dynamic_fields_widgets_container.mount(*sorted_widgets)
+
+            # update the selection widgets to make sure that the current value of every Select widget is displayed
+            # Important: this MUST happen after the widgets are mounted; otherwise Textual does not show the current
+            # selection (if the selection is not null)
+            for select_widget in self.query(SelectionWidget):
+                select_widget.set_options(select_widget.initial_options)
+                if select_widget.original_value is not None:
+                    for option in select_widget.initial_options or []:
+                        if option[1] != select_widget.original_value:
+                            continue
+                        select_widget.value = str(select_widget.original_value)
+                        break
+
             # mount autocomplete widgets for the dynamic widgets that require them
             for widget in self.dynamic_fields_widgets_container.query(MultiUserPickerWidget):
                 await self.dynamic_fields_widgets_container.mount(
@@ -982,6 +1086,57 @@ class IssueDetailsWidget(Vertical):
                 await self.dynamic_fields_widgets_container.mount(
                     LabelsAutoComplete(target=widget, api_controller=self.app.api)  # type:ignore
                 )
+            if sprint_selection_widgets and self._support_sprint_selection:
+                await self._setup_sprint_selection_widgets(work_item.project.key)
+            await self._setup_team_selection_widgets()
+
+    async def _setup_team_selection_widgets(self) -> None:
+        application = cast('JiraApp', self.app)  # type: ignore[name-defined] # noqa: F821
+        for team_widget in self.dynamic_fields_widgets_container.query(TeamSelectionWidget):
+            if team_widget.custom_id is None:
+                continue
+            response: APIControllerResponse = await application.api.get_teams(team_widget.custom_id)
+            if not response.success or not response.result:
+                continue
+            options: list[tuple[str, str]] = list(response.result)
+            team_ids = {team_id for _, team_id in options}
+            # the item's current team may not be part of the suggestions; keep it in the list of options
+            options.extend(option for option in team_widget.options if option[1] not in team_ids)
+            team_widget.set_options(options)
+            if team_widget.original_value is not None:
+                team_widget.value = str(team_widget.original_value)
+
+    async def _setup_sprint_selection_widgets(self, project_key: str) -> None:
+        # fetch the active/future sprints associated to the item's project
+        sprints: list[AgileSprint] | None = await self._fetch_sprints_in_project(project_key)
+        if sprints:
+            sprint_ids: set[str] = {str(sprint.id) for sprint in sprints}
+            # set the options for every sprint selection widget using the list of sprints
+            for sprint_widget in self.dynamic_fields_widgets_container.query(SprintSelectionWidget):
+                options = [(sprint.display_name, str(sprint.id)) for sprint in sprints]
+                if (
+                    sprint_widget.original_value is not None
+                    and str(sprint_widget.original_value) not in sprint_ids
+                    and sprint_widget.options
+                ):
+                    # make sure the sprint selection dropdown includes the work item's current sprint.
+                    # important: the item's current sprint may be in the past and so it won't be in the list of
+                    # sprints fetched above. To handle this case we add the current sprint to the list if it's not
+                    # already there.
+                    options.extend(sprint_widget.options)
+
+                options.sort(key=lambda x: x[0])
+                # set the options of the sprint selection dropdown
+                sprint_widget.set_options(options)
+                # set the current value in the dropdown if the work item's sprint is set
+                if sprint_widget.original_value is not None:
+                    sprint_widget.clear()
+                    sprint_widget.value = str(sprint_widget.original_value)
+        else:
+            for sprint_widget in self.dynamic_fields_widgets_container.query(SprintSelectionWidget):
+                if sprint_widget.original_value is not None:
+                    sprint_widget.clear()
+                    sprint_widget.value = str(sprint_widget.original_value)
 
     async def _determine_issue_flagged_status(self, issue: JiraIssue) -> None:
         application = cast('JiraApp', self.app)  # type: ignore[name-defined] # noqa: F821

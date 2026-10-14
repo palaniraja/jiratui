@@ -7,7 +7,7 @@
 
 ## ServerInfoScreen
 
-```{autodoc2-object} jiratui.widgets.screens.server_info.ServerInfoScreen
+```{autodoc2-object} jiratui.widgets.screens.server.ServerInfoScreen
 ```
 
 ## QuitScreen
@@ -28,11 +28,6 @@
 ## HelpScreen
 
 ```{autodoc2-object} jiratui.widgets.screens.help.HelpScreen
-```
-
-## ConfirmDeleteItemScreen
-
-```{autodoc2-object} jiratui.widgets.search.ConfirmDeleteItemScreen
 ```
 
 ## JQLEditorScreen
@@ -94,9 +89,9 @@
 ```{autodoc2-object} jiratui.widgets.create_work_item.screen.AddWorkItemScreen
 ```
 
-## AddCommentScreen
+## AddUpdateCommentScreen
 
-```{autodoc2-object} jiratui.widgets.comments.add.AddCommentScreen
+```{autodoc2-object} jiratui.widgets.comments.add.AddUpdateCommentScreen
 ```
 
 ## ViewAttachmentScreen
@@ -113,6 +108,6 @@
 ```{autodoc2-object} jiratui.widgets.screens.history.HistoryScreen
 ```
 
-## GotToScreen
-```{autodoc2-object} jiratui.widgets.screens.goto.GotToScreen
+## GoToScreen
+```{autodoc2-object} jiratui.widgets.screens.goto.GoToScreen
 ```

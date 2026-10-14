@@ -3,10 +3,12 @@ from collections import defaultdict
 import dataclasses
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
+import html
 import logging
 import mimetypes
 import os
 from pathlib import Path
+import re
 from typing import Any
 
 from dateutil.parser import isoparse  # type:ignore[import-untyped]
@@ -49,6 +51,7 @@ from jiratui.models import (
     IssueType,
     JiraBaseIssue,
     JiraField,
+    JiraFilter,
     JiraGlobalSettings,
     JiraIssue,
     JiraIssuePickerSuggestion,
@@ -69,6 +72,8 @@ from jiratui.models import (
 )
 from jiratui.utils.adf import convert_markdown_to_adf
 from jiratui.utils.logging import JiraTUILogger
+from jiratui.utils.mentions import expand_mention_tokens
+from jiratui.utils.search import DEFAULT_WORK_ITEM_SEARCH_FIELDS
 
 
 @dataclass
@@ -127,6 +132,7 @@ class APIController:
         self.skip_users_without_email = self.config.ignore_users_without_email
         self.logger = JiraTUILogger(logging.getLogger(LOGGER_NAME), self.config.enable_logging)
         self._required_fields_cache: dict[str, list[str]] = {}
+        self._teams_cache: dict[str, list[tuple[str, str]]] = {}
 
     def _adf_support_enabled(self) -> bool:
         return self.config.cloud and self.config.jira_api_version == 3
@@ -184,7 +190,9 @@ class APIController:
             for board_id in boards_by_id.keys()
         ]
         try:
-            sprints_in_board_responses = await asyncio.gather(*tasks)
+            # if any exception occurs while running any of the tasks then the exception instance will be in the results
+            # list
+            sprints_in_board_responses = await asyncio.gather(*tasks, return_exceptions=True)
         except Exception as e:
             exception_details = self._extract_exception_details(e)
             self.logger.error(
@@ -196,9 +204,13 @@ class APIController:
             )
             return APIControllerResponse(success=False, error=exception_details.get('message'))
 
+        boards_with_exceptions = 0
         sprints: list[AgileSprint] = []
         for item in sprints_in_board_responses:
-            for sprint in item.get('values', []):
+            if isinstance(item, Exception):
+                boards_with_exceptions += 1
+                continue
+            for sprint in item.get('values', []):  # type:ignore[union-attr]
                 sprints.append(
                     AgileSprint(
                         id=int(sprint.get('id')),
@@ -221,6 +233,17 @@ class APIController:
                             else None
                         ),
                     )
+                )
+        if boards_with_exceptions:
+            if boards_with_exceptions == len(sprints_in_board_responses):
+                self.logger.error(
+                    'Failed to extract the sprints of all the boards in the project',
+                    extra={'boards': list(boards_by_id.keys()), 'project': key},
+                )
+            else:
+                self.logger.warning(
+                    'Failed to extract the sprints of some of the boards in the project',
+                    extra={'boards': list(boards_by_id.keys()), 'project': key},
                 )
         return APIControllerResponse(result=sprints)
 
@@ -265,7 +288,7 @@ class APIController:
 
         This method implements pagination in order to retrieve all the projects that satisfy the search criteria in a
         single operation. If an exception occurs while fetching any of the pages then the method will return the list
-        of projects found so far with an additional error message.
+        of projects found so far with `success=False` and an additional error message.
 
         Args:
             query: filter the results using a literal string. Projects with a matching key or name are returned
@@ -276,7 +299,8 @@ class APIController:
 
         Returns:
             An instance of `APIControllerResponse` with the list of `Project` instances. If an error occurs an
-            instance of `APIControllerResponse` with the `error` message.
+            instance of `APIControllerResponse` with `success=False`, the projects found so far and the `error`
+            message.
         """
 
         projects: list[Project] = []
@@ -305,7 +329,7 @@ class APIController:
                     },
                 )
                 return APIControllerResponse(
-                    result=projects, error=exception_details.get('message')
+                    success=False, result=projects, error=exception_details.get('message')
                 )
             else:
                 for project in response.get('values', []):
@@ -462,7 +486,7 @@ class APIController:
         """Retrieves all the active users in a group.
 
         If an exception occurs while fetching any of the pages then the method will return the list of users found so
-        far with an additional error message.
+        far with `success=False` and an additional error message.
 
         Args:
             group_id: the ID of the Jira users group.
@@ -494,6 +518,7 @@ class APIController:
                     },
                 )
                 return APIControllerResponse(
+                    success=False,
                     result=sorted(users, key=lambda x: x.display_name or x.email or x.account_id),
                     error=exception_details.get('message'),
                 )
@@ -1083,9 +1108,7 @@ class APIController:
                 issue_type=issue_type,
                 search_in_active_sprint=search_in_active_sprint,
                 jql_query=criteria.get('jql'),
-                fields=fields
-                if fields
-                else ['id', 'key', 'status', 'summary', 'issuetype', 'parent'],
+                fields=fields or DEFAULT_WORK_ITEM_SEARCH_FIELDS,
                 next_page_token=next_page_token,
                 limit=limit,
                 order_by=order_by,
@@ -1189,9 +1212,7 @@ class APIController:
                 issue_type=issue_type,
                 search_in_active_sprint=search_in_active_sprint,
                 jql_query=criteria.get('jql'),
-                fields=fields
-                if fields
-                else ['id', 'key', 'status', 'summary', 'issuetype', 'parent'],
+                fields=fields or DEFAULT_WORK_ITEM_SEARCH_FIELDS,
                 offset=offset,
                 limit=limit,
                 order_by=order_by,
@@ -1465,6 +1486,30 @@ class APIController:
             )
         )
 
+    async def get_favourite_filters(self) -> APIControllerResponse:
+        """Retrieves the filters that the Jira user connecting to the API has favourited.
+
+        Returns:
+            An instance of `APIControllerResponse(success=True)` with a list of `JiraFilter` or,
+            `APIControllerResponse(success=False)` if there is an error fetching the filters.
+        """
+        try:
+            response: list[dict] = await self.api.get_favourite_filters()
+        except Exception as e:
+            exception_details: dict = self._extract_exception_details(e)
+            self.logger.error(
+                'Unable to retrieve the favourite filters of the logged user',
+                extra=exception_details.get('extra'),
+            )
+            return APIControllerResponse(success=False, error=exception_details.get('message'))
+        return APIControllerResponse(
+            result=[
+                JiraFilter(id=str(item.get('id')), name=item.get('name', ''), jql=item.get('jql'))
+                for item in response or []
+                if item.get('id')
+            ]
+        )
+
     async def myself(self) -> APIControllerResponse:
         """Retrieves details of the Jira user connecting to the API.
 
@@ -1533,7 +1578,9 @@ class APIController:
             )
             return {}
 
-    async def update_issue(self, issue: JiraIssue, updates: dict) -> APIControllerResponse:
+    async def update_issue(
+        self, issue: JiraIssue, updates: dict[str, Any]
+    ) -> APIControllerResponse:
         """Updates a work item.
 
         This method supports updating the following fields:
@@ -1676,6 +1723,27 @@ class APIController:
                     extra={'work_item_key': issue.key},
                 )
 
+        if JiraWorkItemFields.REPORTER.value in updates:
+            if meta_reporter := metadata_fields.get(JiraWorkItemFields.REPORTER.value, {}):
+                if 'set' not in meta_reporter.get('operations', {}):
+                    raise UpdateWorkItemException(
+                        'The field reporter can not be updated for the selected work item.',
+                        extra={'work_item_key': issue.key},
+                    )
+                if self.config.cloud:
+                    payload['update'][meta_reporter.get('key')] = [
+                        {'set': {'accountId': updates.get(JiraWorkItemFields.REPORTER.value)}}
+                    ]
+                else:
+                    payload['update'][meta_reporter.get('key')] = [
+                        {'set': {'name': updates.get(JiraWorkItemFields.REPORTER.value)}}
+                    ]
+            else:
+                raise UpdateWorkItemException(
+                    'The field reporter can not be updated for the selected work item.',
+                    extra={'work_item_key': issue.key},
+                )
+
         if JiraWorkItemFields.LABELS.value in updates:
             if meta_labels := metadata_fields.get(JiraWorkItemFields.LABELS.value, {}):
                 if 'set' in meta_labels.get('operations', {}):
@@ -1715,7 +1783,11 @@ class APIController:
                 # rich text-based fields in Jira Cloud use ADF
                 try:
                     payload['fields'][JiraWorkItemFields.DESCRIPTION.value] = (
-                        convert_markdown_to_adf(updates.get(JiraWorkItemFields.DESCRIPTION.value))
+                        convert_markdown_to_adf(
+                            expand_mention_tokens(
+                                updates.get(JiraWorkItemFields.DESCRIPTION.value, '')
+                            )
+                        )
                     )
                 except Exception as e:
                     self.logger.error(
@@ -1747,7 +1819,11 @@ class APIController:
                 # rich text-based fields in Jira Cloud use ADF
                 try:
                     payload['fields'][JiraWorkItemFields.ENVIRONMENT.value] = (
-                        convert_markdown_to_adf(updates.get(JiraWorkItemFields.ENVIRONMENT.value))
+                        convert_markdown_to_adf(
+                            expand_mention_tokens(
+                                updates.get(JiraWorkItemFields.ENVIRONMENT.value, '')
+                            )
+                        )
                     )
                 except Exception as e:
                     self.logger.error(
@@ -1776,6 +1852,7 @@ class APIController:
                     JiraWorkItemFields.PRIORITY.value,
                     JiraWorkItemFields.PARENT.value,
                     'assignee_account_id',  # TODO use 'assignee' field id
+                    JiraWorkItemFields.REPORTER.value,
                     JiraWorkItemFields.LABELS.value,
                     JiraWorkItemFields.COMPONENTS.value,
                     JiraWorkItemFields.DESCRIPTION.value,
@@ -1792,11 +1869,11 @@ class APIController:
                                 # rich text-based fields in Jira Cloud use ADF
                                 try:
                                     payload['fields'][field_id] = convert_markdown_to_adf(
-                                        field_value
+                                        expand_mention_tokens(field_value)
                                     )
                                 except Exception as e:
                                     self.logger.error(
-                                        'Failed to convert markdown to adf.',
+                                        'Failed to convert markdown to adf',
                                         extra={'field': field_id, 'details': str(e)},
                                     )
                                     raise UpdateWorkItemException(
@@ -2028,17 +2105,6 @@ class APIController:
             )
         return APIControllerResponse(result=comments)
 
-    def _convert_comment_message_to_adf(self, message: str) -> dict:
-        try:
-            return convert_markdown_to_adf(message)
-        except Exception as e:
-            self.logger.warning('Failed to convert Markdown to ADF: %s', str(e))
-            return {
-                'content': [{'content': [{'text': message, 'type': 'text'}], 'type': 'paragraph'}],
-                'type': 'doc',
-                'version': 1,
-            }
-
     async def add_comment(self, issue_key_or_id: str, message: str) -> APIControllerResponse:
         """Adds a comment to a work item.
 
@@ -2053,7 +2119,7 @@ class APIController:
             return APIControllerResponse(success=False, error='Missing required message.')
         try:
             if self._adf_support_enabled():
-                adf: dict = self._convert_comment_message_to_adf(message)
+                adf: dict = convert_markdown_to_adf(expand_mention_tokens(message))
                 response = await self.api.add_comment(issue_key_or_id, adf)
             else:
                 response = await self.api.add_comment(issue_key_or_id, message)
@@ -2065,21 +2131,78 @@ class APIController:
             )
             return APIControllerResponse(success=False, error=exception_details.get('message'))
         author = response.get('author', {})
-        update_author = response.get('updateAuthor')
+        update_author: dict | None = response.get('updateAuthor')
         comment = IssueComment(
             id=response.get('id'),
-            created=isoparse(response.get('created')) if response.get('created') else None,
-            updated=isoparse(response.get('updated')) if response.get('updated') else None,
+            created=isoparse(response.get('created', '')) if response.get('created') else None,
+            updated=isoparse(response.get('updated', '')) if response.get('updated') else None,
             author=JiraUser(
                 account_id=author.get('accountId'),
                 active=author.get('active'),
-                display_name=author.get('displayName'),
+                display_name=author.get('displayName', ''),
                 email=author.get('emailAddress'),
             ),
             update_author=JiraUser(
                 account_id=update_author.get('accountId'),
                 active=update_author.get('active'),
-                display_name=update_author.get('displayName'),
+                display_name=update_author.get('displayName', ''),
+                email=update_author.get('emailAddress'),
+            )
+            if update_author
+            else None,
+            body=response.get('body'),
+        )
+        return APIControllerResponse(result=comment)
+
+    async def update_comment(
+        self, issue_key_or_id: str, comment_id: str, message: str
+    ) -> APIControllerResponse:
+        """Updates the comment of a work item.
+
+        Args:
+            issue_key_or_id: the key or id of the work item whose comment we want to update.
+            comment_id: the id of the comment we want to update.
+            message: the content of the comment.
+
+        Returns:
+            An instance of `APIControllerResponse` with the comment if the update is successful; an error otherwise.
+        """
+
+        try:
+            comment_content: dict | str
+            if self._adf_support_enabled():
+                comment_content = convert_markdown_to_adf(expand_mention_tokens(message))
+            else:
+                comment_content = message
+            response = await self.api.update_comment(issue_key_or_id, comment_id, comment_content)
+        except Exception as e:
+            exception_details: dict = self._extract_exception_details(e)
+            self.logger.error(
+                'Unable to update the comment',
+                extra={
+                    'issue_key_or_id': issue_key_or_id,
+                    'comment_id': comment_id,
+                    **exception_details.get('extra', {}),
+                },
+            )
+            return APIControllerResponse(success=False, error=exception_details.get('message'))
+
+        author = response.get('author', {})
+        update_author: dict | None = response.get('updateAuthor')
+        comment = IssueComment(
+            id=response.get('id'),
+            created=isoparse(response.get('created', '')) if response.get('created') else None,
+            updated=isoparse(response.get('updated', '')) if response.get('updated') else None,
+            author=JiraUser(
+                account_id=author.get('accountId'),
+                active=author.get('active'),
+                display_name=author.get('displayName', ''),
+                email=author.get('emailAddress'),
+            ),
+            update_author=JiraUser(
+                account_id=update_author.get('accountId'),
+                active=update_author.get('active'),
+                display_name=update_author.get('displayName', ''),
                 email=update_author.get('emailAddress'),
             )
             if update_author
@@ -2298,22 +2421,29 @@ class APIController:
             An instance of `APIControllerResponse` with an instance of `JiraBaseIssue` as the result. This includes the
             item id and key. If an error occurs then  `APIControllerResponse.success == False` and
             `APIControllerResponse.error` indicates the error.
+
+        Raises:
+            ValidationError: if the field `project_key` is missing.
+            ValidationError: if the field `issue_type_id` is missing.
         """
 
-        fields: dict[str, Any] = {}
-
-        # fetch create metadata to check which fields are available for this project/issue type
         project_key = data.get('project_key', '')
         issue_type_id = data.get('issue_type_id', '')
+
+        if not project_key:
+            raise ValidationError('The project_key field can not be empty')
+
+        if not issue_type_id:
+            raise ValidationError('The issue_type_id field can not be empty')
+
+        fields: dict[str, Any] = {}
         available_fields: set[str] = set()
 
-        if project_key and issue_type_id:
-            metadata_response = await self.get_issue_create_metadata(project_key, issue_type_id)
-            if metadata_response.success and metadata_response.result:
-                metadata_fields = metadata_response.result.get('fields', [])
-                available_fields = {
-                    field.get('key') for field in metadata_fields if field.get('key')
-                }
+        # fetch create metadata to check which fields are available for this project/issue type
+        metadata_response = await self.get_issue_create_metadata(project_key, issue_type_id)
+        if metadata_response.success and metadata_response.result:
+            metadata_fields = metadata_response.result.get('fields', [])
+            available_fields = {field.get('key') for field in metadata_fields if field.get('key')}
 
         if assignee_account_id := data.get('assignee_account_id'):
             fields['assignee'] = {'id': assignee_account_id}
@@ -2322,14 +2452,11 @@ class APIController:
             if not available_fields or 'reporter' in available_fields:
                 fields['reporter'] = {'id': reporter_account_id}
 
-        if issue_type_id:
-            fields['issuetype'] = {'id': issue_type_id}
+        fields['project'] = {'key': project_key}
+        fields['issuetype'] = {'id': issue_type_id}
 
         if parent_key := data.get('parent_key'):
             fields['parent'] = {'key': parent_key}
-
-        if project_key:
-            fields['project'] = {'key': project_key}
 
         if due_date := data.get('duedate'):
             fields['duedate'] = due_date
@@ -3023,7 +3150,7 @@ class APIController:
         except Exception as e:
             exception_details: dict = self._extract_exception_details(e)
             self.logger.error(
-                'Unable to get label suggestions',
+                'Unable to get suggestions for the field name',
                 extra={
                     'field_name': field_name,
                     'field_value': field_value,
@@ -3045,3 +3172,31 @@ class APIController:
                 )
             )
         return APIControllerResponse(result=suggestions)
+
+    async def get_teams(self, custom_id: int | str) -> APIControllerResponse:
+        """Retrieves the (Atlassian) teams that can be selected for a Team custom field.
+
+        Jira does not offer a public REST endpoint to list teams using the site's credentials; however, the JQL
+        autocomplete suggestions for the Team field return the ID and name of every team.
+
+        Args:
+            custom_id: the numeric ID of the Team custom field, e.g. `10001` for `customfield_10001`.
+
+        Returns:
+            An instance of `APIControllerResponse` with a list of `(team_name, team_id)` tuples sorted by name.
+        """
+
+        if (cached := self._teams_cache.get(str(custom_id))) is not None:
+            return APIControllerResponse(result=cached)
+        response = await self.get_jql_autocomplete_suggestions(field_name=f'cf[{custom_id}]')
+        if not response.success:
+            return response
+        teams: list[tuple[str, str]] = []
+        for suggestion in response.result or []:
+            if not suggestion.value:
+                continue
+            name = html.unescape(re.sub(r'<[^>]+>', '', suggestion.display_name or ''))
+            teams.append((name or suggestion.value, suggestion.value))
+        teams.sort(key=lambda x: x[0].lower())
+        self._teams_cache[str(custom_id)] = teams
+        return APIControllerResponse(result=teams)

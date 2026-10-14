@@ -6,7 +6,6 @@ import pytest
 
 from jiratui.api.api import JiraAPI, JiraAPIv2, JiraDataCenterAPI, JiraSoftwareCloudAPI
 from jiratui.api_controller.controller import APIController
-from jiratui.app import JiraApp
 from jiratui.config import ApplicationConfiguration
 from jiratui.models import (
     Attachment,
@@ -15,7 +14,6 @@ from jiratui.models import (
     IssueType,
     JiraIssue,
     JiraIssueComponent,
-    JiraSprint,
     JiraUser,
     JiraWorklog,
     LinkIssueType,
@@ -35,6 +33,7 @@ def config_for_testing() -> ApplicationConfiguration:
         jira_api_token=SecretStr('bar'),
         jira_api_version=3,
         use_bearer_authentication=False,
+        use_cert_authentication=False,
         cloud=True,
         ignore_users_without_email=True,
         default_project_key_or_id=None,
@@ -56,6 +55,7 @@ def config_for_testing() -> ApplicationConfiguration:
         fetch_comments_on_delete=False,
         show_keybinding_hints=False,
         enable_goto=False,
+        search_results_columns=None,
     )
     return config_mock
 
@@ -69,6 +69,7 @@ def config_for_testing_jira_dc() -> ApplicationConfiguration:
         jira_api_token=SecretStr('bar'),
         jira_api_version=3,
         use_bearer_authentication=False,
+        use_cert_authentication=False,
         cloud=False,
         ignore_users_without_email=True,
         default_project_key_or_id=None,
@@ -88,6 +89,7 @@ def config_for_testing_jira_dc() -> ApplicationConfiguration:
         create_additional_fields_ignore_ids=None,
         show_keybinding_hints=False,
         enable_goto=False,
+        search_results_columns=None,
     )
     return config_mock
 
@@ -101,6 +103,7 @@ def jira_api_controller() -> APIController:
         jira_api_token=SecretStr('bar'),
         jira_api_version=3,
         use_bearer_authentication=False,
+        use_cert_authentication=False,
         cloud=True,
         ignore_users_without_email=True,
         default_project_key_or_id=None,
@@ -121,6 +124,7 @@ def jira_api_controller() -> APIController:
         create_additional_fields_ignore_ids=None,
         show_keybinding_hints=False,
         enable_goto=False,
+        search_results_columns=None,
     )
     return APIController(config_mock)
 
@@ -134,6 +138,7 @@ def jira_api_controller_for_jira_dc() -> APIController:
         jira_api_token=SecretStr('bar'),
         jira_api_version=3,
         use_bearer_authentication=False,
+        use_cert_authentication=False,
         cloud=False,
         ignore_users_without_email=True,
         default_project_key_or_id=None,
@@ -154,12 +159,15 @@ def jira_api_controller_for_jira_dc() -> APIController:
         create_additional_fields_ignore_ids=None,
         show_keybinding_hints=False,
         enable_goto=False,
+        search_results_columns=None,
     )
     return APIController(config_mock)
 
 
 @pytest.fixture()
-def app() -> JiraApp:
+def app():
+    from jiratui.app import JiraApp
+
     config_mock = Mock(spec=ApplicationConfiguration)
     config_mock.configure_mock(
         jira_api_base_url='foo.bar',
@@ -167,6 +175,7 @@ def app() -> JiraApp:
         jira_api_token=SecretStr('bar'),
         jira_api_version=3,
         use_bearer_authentication=False,
+        use_cert_authentication=False,
         cloud=True,
         ignore_users_without_email=True,
         default_project_key_or_id=None,
@@ -192,6 +201,8 @@ def app() -> JiraApp:
         show_keybinding_hints=False,
         enable_recent_history=False,
         enable_goto=False,
+        search_results_columns=None,
+        show_favourite_filters_in_jql_editor=False,
     )
     app = JiraApp(config_mock)
     app.api = APIController(config_mock)
@@ -321,7 +332,6 @@ def jira_issues() -> list[JiraIssue]:
             priority=IssuePriority(id='1', name='Medium'),
             reporter=JiraUser(account_id='1', display_name='Bart Simpson', active=True),
             resolution='this was done',
-            sprint=JiraSprint(id='5', name='This Sprint', active=True),
             edit_meta={
                 'fields': {
                     'customfield_10021': {

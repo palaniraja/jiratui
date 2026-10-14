@@ -44,7 +44,7 @@ from jiratui.widgets.search import IssuesSearchResultsTable, SearchResultsContai
 from jiratui.widgets.work_item_details.details import IssueDetailsWidget
 from jiratui.widgets.work_item_info.info import WorkItemInfoContainer
 from jiratui.widgets.work_item_subtasks.subtasks import (
-    IssueChildWorkItemsWidget,
+    SubtasksWidget,
 )
 
 
@@ -65,6 +65,7 @@ def app() -> JiraApp:
         jira_api_token=SecretStr('bar'),
         jira_api_version=3,
         use_bearer_authentication=False,
+        use_cert_authentication=False,
         cloud=True,
         ignore_users_without_email=True,
         default_project_key_or_id=None,
@@ -90,6 +91,7 @@ def app() -> JiraApp:
         show_keybinding_hints=False,
         enable_recent_history=False,
         enable_goto=False,
+        search_results_columns=None,
     )
     app = JiraApp(config_mock)
     app.api = APIController(config_mock)
@@ -117,7 +119,7 @@ def app() -> JiraApp:
         ('5', RelatedIssuesWidget),
         ('6', IssueAttachmentsWidget),
         ('7', IssueRemoteLinksWidget),
-        ('8', IssueChildWorkItemsWidget),
+        ('8', SubtasksWidget),
     ],
 )
 @patch('jiratui.widgets.screen.MainScreen.fetch_statuses')
@@ -213,6 +215,36 @@ async def test_fetch_projects(
             ('(P1) Project A', 'P1'),
             ('(P2) Project B', 'P2'),
         ]
+
+
+@patch('jiratui.widgets.screen.APIController.search_projects')
+@patch('jiratui.widgets.screen.MainScreen.fetch_statuses')
+@patch('jiratui.widgets.screen.MainScreen.fetch_issue_types')
+@pytest.mark.asyncio
+async def test_fetch_projects_notifies_the_user_when_the_request_fails(
+    fetch_issue_types_mock: AsyncMock,
+    fetch_statuses_mock: AsyncMock,
+    search_projects_mock: AsyncMock,
+    app,
+):
+    """A failed request must not look like "you have no projects"."""
+
+    # GIVEN a request that fails, e.g. because the TLS handshake could not be completed
+    search_projects_mock.return_value = APIControllerResponse(
+        success=False, result=[], error='ConnectError: certificate verify failed'
+    )
+    async with app.run_test():
+        main_screen = cast('MainScreen', app.screen)  # type:ignore[name-defined] # noqa: F821
+        notify_mock = MagicMock()
+        main_screen.notify = notify_mock  # type:ignore[method-assign]
+        # WHEN
+        await main_screen.fetch_projects()
+        # THEN the dropdown is empty and the user is told why
+        assert main_screen.project_selector._options == [('', Select.NULL)]
+        notify_mock.assert_called_once_with(
+            'Failed to fetch the list of projects: ConnectError: certificate verify failed',
+            severity='error',
+        )
 
 
 @patch('jiratui.widgets.screen.MainScreen.fetch_statuses')
@@ -784,7 +816,7 @@ async def test_create_work_item_subtask(
     async with app.run_test() as pilot:
         # WHEN
         app.screen.post_message(
-            IssueChildWorkItemsWidget.CreateSubtask(project_key='PR1', parent_work_item_key='key-1')
+            SubtasksWidget.CreateSubtask(project_key='PR1', parent_work_item_key='key-1')
         )
         await pilot.pause()
         # THEN
@@ -1262,6 +1294,94 @@ async def test_show_quick_view_screen_after_creating_work_dismiss_with_escape(
         assert isinstance(app.screen, MainScreen)
         create_work_item_mock.assert_called_once_with({'summary': 'some value here'})
         load_work_item_mock.assert_not_called()
+
+
+# @patch.object(APIController, 'transition_issue_status')
+@patch.object(APIController, 'create_work_item')
+@patch('jiratui.widgets.screen.MainScreen.fetch_statuses')
+@patch('jiratui.widgets.screen.MainScreen.fetch_issue_types')
+@patch('jiratui.widgets.screen.MainScreen.fetch_projects')
+@pytest.mark.asyncio
+async def test_create_work_item_without_data_to_add(
+    fetch_projects_mock: AsyncMock,
+    fetch_issue_types_mock: AsyncMock,
+    fetch_statuses_mock: AsyncMock,
+    create_work_item_mock: AsyncMock,
+    # transition_issue_status_mock: AsyncMock,
+    app,
+):
+    """Creating a work item when the status field is not set will not request the API to transition the status of the
+    recently created work item."""
+    # GIVEN
+    app.config.view_work_item_after_creation = False
+    app.config.enable_recent_history = False
+    create_work_item_mock.return_value = APIControllerResponse(
+        result=JiraBaseIssue(id='2', key='key-2')
+    )
+    async with app.run_test() as pilot:
+        screen = cast('MainScreen', app.screen)  # type:ignore[name-defined] # noqa: F821
+        # WHEN
+        await screen.create_work_item({})
+        await pilot.pause()
+        # THEN
+        create_work_item_mock.assert_not_called()
+
+
+@patch.object(APIController, 'create_work_item')
+@patch('jiratui.widgets.screen.MainScreen.fetch_statuses')
+@patch('jiratui.widgets.screen.MainScreen.fetch_issue_types')
+@patch('jiratui.widgets.screen.MainScreen.fetch_projects')
+@pytest.mark.asyncio
+async def test_create_work_item_with_data_to_add(
+    fetch_projects_mock: AsyncMock,
+    fetch_issue_types_mock: AsyncMock,
+    fetch_statuses_mock: AsyncMock,
+    create_work_item_mock: AsyncMock,
+    app,
+):
+    """Creating a work item when the status field is not set will not request the API to transition the status of the
+    recently created work item."""
+    # GIVEN
+    app.config.view_work_item_after_creation = False
+    app.config.enable_recent_history = False
+    create_work_item_mock.return_value = APIControllerResponse(
+        result=JiraBaseIssue(id='2', key='key-2')
+    )
+    async with app.run_test() as pilot:
+        screen = cast('MainScreen', app.screen)  # type:ignore[name-defined] # noqa: F821
+        # WHEN
+        await screen.create_work_item(
+            {
+                'summary': 'some value here',
+                'project_key': 'P1',
+                'parent_key': 'WI-100',
+                'issue_type_id': '1000',
+                'assignee_account_id': '12345',
+                'reporter_account_id': '09876',
+                'description': 'some text here',
+                'duedate': '2026-12-31',
+                'priority': '1',
+                'status': '10001',
+                'field_1': '1',
+            }
+        )
+        await pilot.pause()
+        # THEN
+        create_work_item_mock.assert_awaited_once_with(
+            {
+                'summary': 'some value here',
+                'project_key': 'P1',
+                'parent_key': 'WI-100',
+                'issue_type_id': '1000',
+                'assignee_account_id': '12345',
+                'reporter_account_id': '09876',
+                'description': 'some text here',
+                'duedate': '2026-12-31',
+                'priority': '1',
+                'status': '10001',
+            },
+            field_1='1',
+        )
 
 
 @patch('jiratui.widgets.screen.MainScreen._add_item_to_recent_history')

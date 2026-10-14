@@ -18,6 +18,7 @@ from textual.widgets import (
     Button,
     Footer,
     Input,
+    Label,
     Rule,
     Select,
     Static,
@@ -26,9 +27,13 @@ from textual.widgets import (
     TextArea,
 )
 
+from jiratui.actions.constants import SupportedActions
+from jiratui.actions.keys import get_application_key_bindings
 from jiratui.api_controller.controller import APIControllerResponse
-from jiratui.config import CONFIGURATION
 from jiratui.models import AgileSprint, IssueType, JiraIssue, Project
+from jiratui.utils.mentions import build_mention_token
+from jiratui.utils.text import char_at_location_matches
+from jiratui.utils.ui_actions import Actionable, UIAction
 from jiratui.widgets.commons import CustomFieldType
 from jiratui.widgets.commons.adf import ADFMarkdownTextAreaWidget
 from jiratui.widgets.commons.base import (
@@ -37,7 +42,7 @@ from jiratui.widgets.commons.base import (
     MultiUserPickerAutoComplete,
     WorkItemKeyAutoComplete,
 )
-from jiratui.widgets.commons.users import JiraUserInput, UsersAutoComplete
+from jiratui.widgets.commons.users import JiraUserInput, UserMentionAutoComplete, UsersAutoComplete
 from jiratui.widgets.commons.widgets import (
     LabelsWidget,
     MultiSelectWidget,
@@ -46,6 +51,8 @@ from jiratui.widgets.commons.widgets import (
     SingleUserPickerWidget,
     SprintSelectionWidget,
     SprintWidget,
+    TeamSelectionWidget,
+    UserMentionOverlay,
 )
 from jiratui.widgets.create_work_item.factory import create_widgets_for_work_item_creation
 from jiratui.widgets.create_work_item.fields import (
@@ -72,16 +79,40 @@ class TextAreaTabPane(TabPane):
         return self.__widget
 
 
-class TextAreaTabbedContent(TabbedContent):
-    """Custom TabbedContent with a key binding for editing content."""
+class TextAreaTabbedContent(Actionable, TabbedContent, inherit_bindings=False):  # type:ignore[call-arg]
+    """Custom TabbedContent with a key binding for opening an external text editor."""
+
+    ACTIONS: list[UIAction] = []
+    # set up the key-bindings based on the configuration selected by the user
+    key_bindings: dict[str, dict] = get_application_key_bindings()
+    for supported_action_id in [
+        SupportedActions.OPEN_TEXT_EDITOR,
+    ]:
+        data = key_bindings.get(supported_action_id.value, {})
+        ACTIONS.append(
+            UIAction(
+                action=supported_action_id.value,
+                keys=data.get('keys', []),
+                show=data.get('show', False),
+                description=data.get('description'),
+                tooltip=data.get('tooltip', ''),
+            )
+        )
 
     BINDINGS = [
-        Binding('ctrl+e', 'edit_content', 'Edit', show=True, key_display='^e'),
+        Binding(
+            key=','.join(action.keys),
+            action=action.action,
+            show=action.show,
+            description=action.description or '',
+            tooltip=action.tooltip,
+        )
+        for action in ACTIONS
+        if isinstance(action.action, str)
     ]
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.__configuration = CONFIGURATION.get()
 
     def _get_textarea_widget(self) -> ADFMarkdownTextAreaWidget | PlainTextTextAreaWidget | None:
         if (active_pane := self.active_pane) is None:
@@ -94,37 +125,22 @@ class TextAreaTabbedContent(TabbedContent):
             except NoMatches:
                 return None
 
-    def _edit_text_content(self, content: str) -> None:
-        if not self.__configuration.text_editor:
+    def action_open_text_editor(self) -> None:
+        """Opens an external editor to update the content of the textarea."""
+
+        if not (external_text_editor := self.app.config.text_editor):  # type:ignore[attr-defined]
             self.notify(
                 severity='error',
                 message='Rich text editor is not enabled. Check config.text_editor',
             )
         else:
-            new_content = self._open_as_temporary_file(self.__configuration.text_editor, content)
-            # update the content of the textarea widget
             widget: ADFMarkdownTextAreaWidget | PlainTextTextAreaWidget | None = (
                 self._get_textarea_widget()
             )
             if widget is not None:
-                widget.text = new_content.strip() if new_content else ''
-
-    @on(ADFMarkdownTextAreaWidget.EditContent)
-    def edit_adf_content(self, event: ADFMarkdownTextAreaWidget.EditContent) -> None:
-        self._edit_text_content(event.content)
-
-    @on(PlainTextTextAreaWidget.EditContent)
-    def edit_plain_text_content(self, event: PlainTextTextAreaWidget.EditContent) -> None:
-        self._edit_text_content(event.content)
-
-    def action_edit_content(self) -> None:
-        """Handle '^e' key press in this widget."""
-        widget: ADFMarkdownTextAreaWidget | PlainTextTextAreaWidget | None = (
-            self._get_textarea_widget()
-        )
-        if widget is not None:
-            self.notify(f'Trying to update content of the textarea widget: {widget.id}')
-            self._edit_text_content(widget.text)
+                content = self._open_as_temporary_file(external_text_editor, widget.text)
+                # update the content of the textarea widget
+                widget.text = content.strip() if content else ''
 
     def _open_as_temporary_file(self, command: str, content: str) -> str:
         editor_args: list[str] = shlex.split(command)
@@ -152,7 +168,7 @@ class TextAreaTabbedContent(TabbedContent):
         return new_content
 
 
-class AddWorkItemScreen(Screen[dict[str, Any]]):
+class AddWorkItemScreen(Actionable, Screen[dict[str, Any]]):
     """A modal screen for creating work items.
 
     The screen is pushed from the main screen of the application. It is responsible for:
@@ -177,16 +193,47 @@ class AddWorkItemScreen(Screen[dict[str, Any]]):
     This screen does not actually create the work item. Instead, upon dismissing the screen the caller will receive the
     necessary data to create the work item via the Jira API.
     ```
+
+    The screen supports the following actions:
+
+    - saving content
+    - mentioning users in the text content
+
     **See Also**:
     - [Create Work Item Screen Design](#components-create-work-item-screen)
     - [Use Case: Create Work Item](#use-case-create-work-item)
     - [Architecture](#architecture-create-work-item-classes)
     """
 
-    BINDINGS = [
-        Binding('ctrl+s', 'save_work_item', 'Save', show=True, key_display='^s'),
-        Binding('escape', 'app.pop_screen', 'Close'),
-    ]
+    ACTIONS: list[UIAction] = []
+    # set up the key-bindings based on the configuration selected by the user
+    key_bindings: dict[str, dict] = get_application_key_bindings()
+    for supported_action_id in [
+        SupportedActions.SAVE_CONTENT,
+        SupportedActions.OPEN_USER_MENTION_PICKER,
+    ]:
+        data = key_bindings.get(supported_action_id.value, {})
+        ACTIONS.append(
+            UIAction(
+                action=supported_action_id.value,
+                keys=data.get('keys', []),
+                show=data.get('show', False),
+                description=data.get('description'),
+                tooltip=data.get('tooltip', ''),
+            )
+        )
+
+    BINDINGS = [  # type:ignore[assignment]
+        Binding(
+            key=','.join(action.keys),
+            action=action.action,
+            show=action.show,
+            description=action.description or '',
+            tooltip=action.tooltip,
+        )
+        for action in ACTIONS
+        if isinstance(action.action, str)
+    ] + [Binding('escape', 'app.pop_screen', 'Close')]
 
     TITLE = 'New Work Item'
     HELP = 'See Creating Work Items section in the help'
@@ -217,16 +264,18 @@ class AddWorkItemScreen(Screen[dict[str, Any]]):
         self._field_metadata: dict[str, dict[str, Any]] = {}
         # this is used for determining whether the reporter field should be requested to the user and updated
         self._reporter_is_editable: bool = True  # default to editable
-        self.__configuration = CONFIGURATION.get()
+        # used for user mentions in textarea widgets
+        self._mention_overlay_open: bool = False
+        self._mention_trigger_location: tuple[int, int] | None = None
+
+    @property
+    def _adf_support_enabled(self) -> bool:
+        # determines if the application is connecting to a Jira API instance that supports ADF
+        return self.app.config.cloud and self.app.config.jira_api_version == 3  # type:ignore[attr-defined]
 
     @property
     def help_anchor(self) -> str:
         return '#creating-work-items'
-
-    @property
-    def adf_support_enabled(self) -> bool:
-        # determines if the application is connecting to a Jira API instance that supports ADF
-        return self.__configuration.cloud and self.__configuration.jira_api_version == 3
 
     @property
     def reporter_account_id(self) -> str | None:
@@ -270,7 +319,7 @@ class AddWorkItemScreen(Screen[dict[str, Any]]):
 
     @property
     def description_field(self) -> ADFMarkdownTextAreaWidget | PlainTextTextAreaWidget:
-        if self.adf_support_enabled:
+        if self._adf_support_enabled:
             return self.query_one('#description', expect_type=ADFMarkdownTextAreaWidget)
         return self.query_one('#description', expect_type=PlainTextTextAreaWidget)
 
@@ -285,6 +334,10 @@ class AddWorkItemScreen(Screen[dict[str, Any]]):
     @property
     def textarea_fields_tabbed_content(self) -> TextAreaTabbedContent:
         return self.query_one('#textarea-fields-tabs', expect_type=TextAreaTabbedContent)
+
+    @property
+    def user_mention_overlay_container(self) -> Vertical:
+        return self.query_one('#user-mention-overlay-container', Vertical)
 
     def _validate_required_fields(self) -> bool:
         """Checks if all required fields for saving the form data have values.
@@ -347,13 +400,14 @@ class AddWorkItemScreen(Screen[dict[str, Any]]):
                         yield SummaryField()
                         yield ParentKeyField(self._parent_work_item_key)
                         yield WorkItemStatusField([])
+                    yield Vertical(id='user-mention-overlay-container')
                     # dynamically-created widgets
-                    with VerticalScroll(classes='add-work-item-form-textarea-fields'):
+                    with Vertical(classes='add-work-item-form-textarea-fields'):
                         with TextAreaTabbedContent(
                             id='textarea-fields-tabs'
                         ):  # Container for dynamic fields - textarea fields
                             widget: ADFMarkdownTextAreaWidget | PlainTextTextAreaWidget
-                            if self.adf_support_enabled:
+                            if self._adf_support_enabled:
                                 widget = ADFMarkdownTextAreaWidget(
                                     mode=FieldMode.CREATE,
                                     jira_field_key='description',
@@ -367,6 +421,7 @@ class AddWorkItemScreen(Screen[dict[str, Any]]):
                                     field_id='description',
                                     title='Description',
                                 )
+                            widget.add_class('create-work-item-description')
                             yield TextAreaTabPane('Description', widget)
                 # right-hand side panel
                 with Vertical():
@@ -415,9 +470,10 @@ class AddWorkItemScreen(Screen[dict[str, Any]]):
         self.mount_all(
             [reporter_autocomplete, assignee_autocomplete, work_item_parent_key_autocomplete]
         )
+        self.user_mention_overlay_container.styles.display = 'none'
 
     def _use_advanced_full_text_search(self) -> bool:
-        return self.__configuration.enable_advanced_full_text_search
+        return self.app.config.enable_advanced_full_text_search  # type:ignore[attr-defined]
 
     async def _search_work_items(self, query: str) -> list[JiraIssue] | None:
         """Searches and retrieves work items to fill in the autocomplete suggestions for parent key.
@@ -563,9 +619,11 @@ class AddWorkItemScreen(Screen[dict[str, Any]]):
     async def _fetch_issue_create_metadata(
         self, project_key: str | None = None, issue_type_id: str | None = None
     ) -> None:
-        """Fetches the metadata for creating work items of a given type in the given project.
+        """Fetches the metadata for creating work items of a given type and project and, builds the widgets
+        for the fields to create a work item.
 
         This function does a few things:
+
         - Retrieves the metadata for creating work items of a given type in the given project.
         - Builds and mounts the necessary widgets that compose the create-work-item form.
 
@@ -608,14 +666,14 @@ class AddWorkItemScreen(Screen[dict[str, Any]]):
                         # hide reporter field if not editable
                         self.reporter_selector.display = self._reporter_is_editable
 
-                # create all the widgets for the additional fields supported
+                # create all the (dynamic) widgets for the supported fields
                 widgets_to_create_work_item: list[Widget] = create_widgets_for_work_item_creation(
                     data=fields_data,
                     api_controller=application.api,
-                    adf_support_enabled=self.adf_support_enabled,
+                    adf_support_enabled=self._adf_support_enabled,
                 )
 
-                # split the fields based on type so we can mount them in different places in the UI
+                # split the widgets based on type so we can mount them in different places in the UI
                 textarea_widgets: list[ADFMarkdownTextAreaWidget | PlainTextTextAreaWidget] = []
                 non_textarea_widgets: list[Widget] = []
                 sprint_selection_widgets: list[SprintSelectionWidget] = []
@@ -672,6 +730,14 @@ class AddWorkItemScreen(Screen[dict[str, Any]]):
                         for sprint_widget in sprint_selection_widgets:
                             sprint_widget.set_options(sprints)
 
+                # populate the team selection widget(s) with the options
+                for team_widget in self.additional_fields.query(TeamSelectionWidget):
+                    if team_widget.custom_id is None:
+                        continue
+                    teams_response = await application.api.get_teams(team_widget.custom_id)
+                    if teams_response.success and teams_response.result:
+                        team_widget.set_options(teams_response.result)
+
     async def _retrieve_applicable_status_codes(
         self, project_key: str | None = None, issue_type_id: str | None = None
     ) -> None:
@@ -709,14 +775,12 @@ class AddWorkItemScreen(Screen[dict[str, Any]]):
 
         if not key:
             return None
-        application = cast('JiraApp', self.app)  # type:ignore[name-defined] # noqa: F821
-        sprints: dict[str, list[AgileSprint]] = self._get_sprints_from_application_session(
-            application
-        )
+        sprints: dict[str, list[AgileSprint]] = self._get_sprints_from_application_session()
         if not sprints or not sprints.get(key):
             sprints_in_project: list[AgileSprint] | None
             response: APIControllerResponse = await self.app.api.get_project_sprints(key)  # type:ignore[attr-defined]
             if response.success and (sprints_in_project := response.result):
+                application = cast('JiraApp', self.app)  # type:ignore[name-defined] # noqa: F821
                 if not sprints:
                     application.session.sprints = {key: sprints_in_project}
                 else:
@@ -724,8 +788,8 @@ class AddWorkItemScreen(Screen[dict[str, Any]]):
                     application.session.sprints = sprints
         return None
 
-    @staticmethod
-    def _get_sprints_from_application_session(application) -> dict[str, list[AgileSprint]]:
+    def _get_sprints_from_application_session(self) -> dict[str, list[AgileSprint]]:
+        application = cast('JiraApp', self.app)  # type:ignore[name-defined] # noqa: F821
         return application.session.get('sprints', {})
 
     async def _get_sprints_in_project(self, key: str | None = None) -> list[tuple[str, str]]:
@@ -740,10 +804,8 @@ class AddWorkItemScreen(Screen[dict[str, Any]]):
 
         if not key:
             return []
-        application = cast('JiraApp', self.app)  # type:ignore[name-defined] # noqa: F821
-        sprints: dict[str, list[AgileSprint]] = self._get_sprints_from_application_session(
-            application
-        )
+
+        sprints: dict[str, list[AgileSprint]] = self._get_sprints_from_application_session()
         return [(sprint.display_name, str(sprint.id)) for sprint in sprints.get(key, [])]
 
     async def _remove_textarea_panes(self) -> None:
@@ -753,7 +815,7 @@ class AddWorkItemScreen(Screen[dict[str, Any]]):
         content widget.
 
         Returns:
-            None.
+            None
         """
 
         if panes := self.textarea_fields_tabbed_content.query(TextAreaTabPane):
@@ -820,7 +882,7 @@ class AddWorkItemScreen(Screen[dict[str, Any]]):
         # default: pass value as-is
         return value
 
-    def action_save_work_item(self) -> None:
+    def action_save_content(self) -> None:
         self.handle_save()
 
     @on(Button.Pressed, '#add-work-item-button-save')
@@ -848,8 +910,8 @@ class AddWorkItemScreen(Screen[dict[str, Any]]):
             if self.project_selector.selection:
                 data[self.project_selector.jira_field_key] = self.project_selector.selection
 
-            if self.parent_key_field.value:
-                data[self.parent_key_field.jira_field_key] = self.parent_key_field.value
+            if parent_key_value := self.parent_key_field.get_value_for_create():
+                data[self.parent_key_field.jira_field_key] = parent_key_value
 
             if self.issue_type_selector.selection:
                 data[self.issue_type_selector.jira_field_key] = self.issue_type_selector.selection
@@ -877,6 +939,9 @@ class AddWorkItemScreen(Screen[dict[str, Any]]):
             # process non-textarea widgets that are created dynamically
             for widget in self.additional_fields.children:
                 if not hasattr(widget, 'field_id'):
+                    # support widgets such as those use for autocomplete, e.g. MultiUserPickerAutoComplete,
+                    # UsersAutoComplete and LabelsAutoComplete do not have a field_id but these should be skipped
+                    # because they do not store values to save
                     continue
 
                 if not (field_id := widget.field_id):
@@ -890,6 +955,7 @@ class AddWorkItemScreen(Screen[dict[str, Any]]):
                     or isinstance(widget, LabelsWidget)
                     or isinstance(widget, SprintWidget)
                     or isinstance(widget, SprintSelectionWidget)
+                    or isinstance(widget, TeamSelectionWidget)
                 ):
                     if value := widget.get_value_for_create():
                         data[widget.jira_field_key] = value
@@ -931,3 +997,116 @@ class AddWorkItemScreen(Screen[dict[str, Any]]):
     @on(Button.Pressed, '#add-work-item-button-quit')
     def handle_cancel(self) -> None:
         self.dismiss({})
+
+    def _get_textarea_widget_in_active_pane(
+        self,
+    ) -> ADFMarkdownTextAreaWidget | PlainTextTextAreaWidget | None:
+        """The TextAreaTabbedContent contains at least 1 TextAreaTabPane. Each TextAreaTabPane contains a textarea
+        widget of type ADFMarkdownTextAreaWidget or PlainTextTextAreaWidget.
+
+        This method returns the textarea widget found in the active pane.
+        """
+
+        active_pane: TabPane | None
+        if (active_pane := self.textarea_fields_tabbed_content.active_pane) is None:
+            return None
+        try:
+            return active_pane.query_one(ADFMarkdownTextAreaWidget)
+        except NoMatches:
+            try:
+                return active_pane.query_one(PlainTextTextAreaWidget)
+            except NoMatches:
+                return None
+
+    # logic related to user mentions in textarea widgets
+
+    @on(UserMentionOverlay.Cancelled)
+    async def _on_mention_cancelled(self, message: UserMentionOverlay.Cancelled) -> None:
+        message.stop()
+        await self._close_mention_picker()
+        textarea: ADFMarkdownTextAreaWidget | PlainTextTextAreaWidget | None = (
+            self._get_textarea_widget_in_active_pane()
+        )
+        if textarea:
+            textarea.focus()
+
+    @on(UserMentionAutoComplete.UserSelected)
+    async def _on_mention_user_selected(
+        self, message: UserMentionAutoComplete.UserSelected
+    ) -> None:
+        message.stop()
+        textarea: ADFMarkdownTextAreaWidget | PlainTextTextAreaWidget | None = (
+            self._get_textarea_widget_in_active_pane()
+        )
+        if textarea:
+            location = self._mention_trigger_location
+            token = build_mention_token(message.display_name, message.account_id)
+            if location is not None and self._char_at_is_trigger(location):
+                end = (location[0], location[1] + 1)
+                textarea.replace(token, location, end)
+                textarea.move_cursor((location[0], location[1] + len(token)))
+            else:
+                textarea.insert(token)
+            await self._close_mention_picker()
+            textarea.focus()
+
+    @on(ADFMarkdownTextAreaWidget.MentionRequested)
+    async def _on_mention_requested(
+        self, message: ADFMarkdownTextAreaWidget.MentionRequested
+    ) -> None:
+        message.stop()
+        if self._adf_support_enabled:
+            await self._open_user_mention_picker(trigger_location=message.location)
+
+    def action_open_user_mention_picker(self) -> None:
+        if self._adf_support_enabled:
+            # only show the user-picker overlay when a TabPane's textarea is focused
+            if (textarea := self._get_textarea_widget_in_active_pane()) and textarea.has_focus:
+                self.run_worker(self._open_user_mention_picker())
+
+    async def _open_user_mention_picker(
+        self, trigger_location: tuple[int, int] | None = None
+    ) -> None:
+        if self._mention_overlay_open:
+            return
+        self._mention_overlay_open = True
+        self._mention_trigger_location = trigger_location
+        user_input = JiraUserInput(id='mention-user-input', border_title='User')
+        overlay_container = self.user_mention_overlay_container
+        overlay_container.styles.display = 'block'
+        await overlay_container.mount_all(
+            [
+                UserMentionOverlay(
+                    Label('Search a user to mention. Enter selects, Esc cancels.', classes='tip'),
+                    user_input,
+                    id='mention-overlay',
+                ),
+                UserMentionAutoComplete(
+                    user_input,
+                    cast('JiraApp', self.app).api,  # type:ignore[name-defined] # noqa: F821
+                    id='mention-autocomplete',
+                    user_search_function=self._search_users_for_mention,
+                ),
+            ]
+        )
+        user_input.focus()
+
+    async def _search_users_for_mention(self, query: str) -> APIControllerResponse:
+        api = cast('JiraApp', self.app).api  # type:ignore[name-defined] # noqa: F821
+        return await api.search_users(email_or_name=query)
+
+    async def _close_mention_picker(self) -> None:
+        self._mention_overlay_open = False
+        self._mention_trigger_location = None
+        self.user_mention_overlay_container.styles.display = 'none'
+        for widget in list(self.query(UserMentionAutoComplete)):
+            await widget.remove()
+        for item in list(self.query(UserMentionOverlay)):
+            await item.remove()
+
+    def _char_at_is_trigger(self, location: tuple[int, int]) -> bool:
+        row, column = location
+        textarea: ADFMarkdownTextAreaWidget | PlainTextTextAreaWidget | None = (
+            self._get_textarea_widget_in_active_pane()
+        )
+        return char_at_location_matches(textarea, row, column, '@')

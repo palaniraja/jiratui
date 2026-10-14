@@ -34,7 +34,7 @@ from jiratui.widgets.commons.widgets import (
 
 
 class FieldMetadata:
-    """Parsed field metadata from Jira create/edit metadata.
+    """Parses field metadata from Jira create/edit metadata.
 
     **Purpose**: Jira's field metadata is deeply nested and uses inconsistent naming conventions. `FieldMetadata`
     extracts and normalizes the properties needed to instantiate widgets, hiding that complexity.
@@ -135,9 +135,10 @@ class AllowedValuesParser:
         if not allowed_values:
             return options
         for value in allowed_values:
-            # Try 'name' first, fall back to 'value'
-            display_value = value.get('name') or value.get('value', '')
-            value_id = value.get('id', '')
+            # Try 'name' first, fall back to 'value' and then to 'displayName'
+            display_value = value.get('name') or value.get('value') or value.get('displayName', '')
+            # Try 'id' first, fall back to 'languageCode' used by service-desk language fields
+            value_id = value.get('id') or value.get('languageCode', '')
             if display_value and value_id:
                 options.append((display_value, value_id))
         return options
@@ -284,7 +285,7 @@ class WidgetBuilder:
         # CREATE mode parameters
         initial_value: Any = Select.NULL,
         # UPDATE mode parameters
-        current_value: str | None = None,
+        current_value: str | dict | None = None,
     ) -> Widget:
         """Builds a SelectionWidget for single-select dropdown fields.
 
@@ -354,12 +355,12 @@ class WidgetBuilder:
             )
         else:
             # UPDATE mode - extract ID from value
-            value_id = None
+            value_id: str | None = None
             if current_value:
-                if isinstance(current_value, dict):
-                    value_id = current_value.get('id')
-                elif isinstance(current_value, str):
+                if isinstance(current_value, str):
                     value_id = current_value
+                elif isinstance(current_value, dict):
+                    value_id = current_value.get('id')
 
             return SelectionWidget(
                 mode=mode,
@@ -678,7 +679,7 @@ def build_read_only_rich_text_widget(
     """A factory method that builds a widget for displaying the content of a textarea field in read-only mode.
 
     Some Jira issue's fields can contain long rich text. Jira stores these values as either ADF
-    (Atlassian Document Format), when using theJira CLoud Platform, or as plain text, when using the Jira DC Platform.
+    (Atlassian Document Format), when using theJira Cloud Platform, or as plain text, when using the Jira DC Platform.
 
     JiraTUI will display these fields as either a Markdown widget or a TextArea widget according to these rules:
 

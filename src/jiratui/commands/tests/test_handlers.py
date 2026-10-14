@@ -1,8 +1,9 @@
-from datetime import date
+from datetime import date, datetime
 import re
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, PropertyMock, call, patch
 
 import pytest
+import questionary
 
 from jiratui.api_controller.controller import APIController, APIControllerResponse
 from jiratui.commands.handler import CommandHandler
@@ -13,10 +14,12 @@ from jiratui.models import (
     IssueStatus,
     IssueTransition,
     IssueType,
+    JiraBaseIssue,
     JiraIssue,
     JiraIssueSearchResponse,
     JiraUser,
     JiraUserGroup,
+    Project,
     UpdateWorkItemResponse,
     WorkItemsSearchOrderBy,
 )
@@ -1056,3 +1059,1222 @@ async def test_get_create_metadata_failure(
         project_id_or_key='INVALID',
         issue_type_id='99999',
     )
+
+
+@pytest.mark.asyncio
+@patch.object(APIController, 'delete_work_item')
+@patch('jiratui.commands.handler.ApplicationConfiguration')
+async def test_delete_work_item_fails(
+    config_mock, delete_work_item_mock: AsyncMock, config_for_testing
+):
+    # GIVEN
+    config_mock.return_value = config_for_testing
+    delete_work_item_mock.return_value = APIControllerResponse(
+        success=False, error='Failed to clone'
+    )
+    handler = CommandHandler()
+    # WHEN
+    with pytest.raises(
+        CLIException, match='An error occurred while trying to delete the work item.'
+    ):
+        await handler.delete_work_item('WI-1')
+    # THEN
+    delete_work_item_mock.assert_called_once_with('WI-1')
+
+
+@pytest.mark.asyncio
+@patch.object(APIController, 'delete_work_item')
+@patch('jiratui.commands.handler.ApplicationConfiguration')
+async def test_delete_work_item(config_mock, delete_work_item_mock: AsyncMock, config_for_testing):
+    # GIVEN
+    config_mock.return_value = config_for_testing
+    delete_work_item_mock.return_value = APIControllerResponse(success=True)
+    handler = CommandHandler()
+    # WHEN
+    result = await handler.delete_work_item('WI-1')
+    # THEN
+    delete_work_item_mock.assert_called_once_with('WI-1')
+    assert result
+
+
+@pytest.mark.asyncio
+@patch.object(APIController, 'get_issue')
+@patch('jiratui.commands.handler.ApplicationConfiguration')
+async def test_clone_work_item_fails_to_find_source_item(
+    config_mock, get_issue_mock: AsyncMock, config_for_testing
+):
+    # GIVEN
+    config_mock.return_value = config_for_testing
+    get_issue_mock.return_value = APIControllerResponse(success=False, error='Not Found')
+    handler = CommandHandler()
+    # WHEN
+    with pytest.raises(CLIException, match='Unable to find the work item'):
+        await handler.clone_work_item('WI-1')
+    # THEN
+    get_issue_mock.assert_called_once_with(issue_id_or_key='WI-1')
+
+
+@pytest.mark.asyncio
+@patch.object(APIController, 'create_work_item')
+@patch.object(APIController, 'get_issue')
+@patch('jiratui.commands.handler.ApplicationConfiguration')
+async def test_clone_work_item_cloning_fails(
+    config_mock, get_issue_mock: AsyncMock, create_work_item_mock: AsyncMock, config_for_testing
+):
+    # GIVEN
+    issue = JiraIssue(
+        id='1',
+        summary='Summary 1',
+        description='Description 1',
+        key='WI-1',
+        parent_issue_key='WI-0',
+        status=IssueStatus(id='1', name='To Do'),
+        issue_type=IssueType(id='10001', name='Bug'),
+        priority=IssuePriority(id='3', name='Medium'),
+        assignee=JiraUser(account_id='1', display_name='Bart Simpson', active=True),
+        reporter=JiraUser(account_id='2', display_name='Homer Simpson', active=True),
+        due_date=datetime.today().date(),
+        project=Project(id='1', name='Project 1', key='P1'),
+    )
+    config_mock.return_value = config_for_testing
+    get_issue_mock.return_value = APIControllerResponse(
+        result=JiraIssueSearchResponse(issues=[issue])
+    )
+    create_work_item_mock.return_value = APIControllerResponse(success=False)
+    handler = CommandHandler()
+    # WHEN
+    with pytest.raises(CLIException, match='Unable to clone the work item.'):
+        await handler.clone_work_item('WI-1')
+    # THEN
+    get_issue_mock.assert_called_once_with(issue_id_or_key='WI-1')
+    create_work_item_mock.assert_called_once_with(
+        {
+            'summary': '(cloned) Summary 1',
+            'project_key': 'P1',
+            'issue_type_id': '10001',
+            'priority': '3',
+            'description': 'Description 1',
+            'duedate': datetime.today().date().strftime('%Y-%m-%d'),
+            'assignee_account_id': '1',
+            'reporter_account_id': '2',
+            'parent_key': 'WI-0',
+        }
+    )
+
+
+@pytest.mark.asyncio
+@patch.object(APIController, 'transition_issue_status')
+@patch.object(APIController, 'create_work_item')
+@patch.object(APIController, 'get_issue')
+@patch('jiratui.commands.handler.ApplicationConfiguration')
+async def test_clone_work_item_cloning_succeeds_with_clone_status_true(
+    config_mock,
+    get_issue_mock: AsyncMock,
+    create_work_item_mock: AsyncMock,
+    transition_issue_status_mock: AsyncMock,
+    config_for_testing,
+):
+    # GIVEN
+    issue = JiraIssue(
+        id='1',
+        summary='Summary 1',
+        description='Description 1',
+        key='WI-1',
+        parent_issue_key='WI-0',
+        status=IssueStatus(id='2', name='In Progress'),
+        issue_type=IssueType(id='10001', name='Bug'),
+        priority=IssuePriority(id='3', name='Medium'),
+        assignee=JiraUser(account_id='1', display_name='Bart Simpson', active=True),
+        reporter=JiraUser(account_id='2', display_name='Homer Simpson', active=True),
+        due_date=datetime.today().date(),
+        project=Project(id='1', name='Project 1', key='P1'),
+    )
+    cloned_issue = JiraIssue(
+        id='2',
+        summary='(cloned) Summary 1',
+        description='Description 1',
+        key='WI-1',
+        parent_issue_key='WI-0',
+        status=IssueStatus(id='2', name='In Progress'),
+        issue_type=IssueType(id='10001', name='Bug'),
+        priority=IssuePriority(id='3', name='Medium'),
+        assignee=JiraUser(account_id='1', display_name='Bart Simpson', active=True),
+        reporter=JiraUser(account_id='2', display_name='Homer Simpson', active=True),
+        due_date=datetime.today().date(),
+        project=Project(id='1', name='Project 1', key='P1'),
+    )
+    config_mock.return_value = config_for_testing
+    get_issue_mock.side_effect = [
+        APIControllerResponse(result=JiraIssueSearchResponse(issues=[issue])),
+        APIControllerResponse(result=JiraIssueSearchResponse(issues=[cloned_issue])),
+    ]
+    create_work_item_mock.return_value = APIControllerResponse(
+        result=JiraBaseIssue(id='2', key='WI-2')
+    )
+    handler = CommandHandler()
+    # WHEN
+    result = await handler.clone_work_item('WI-1', clone_status=True)
+    # THEN
+    get_issue_mock.assert_has_calls([call(issue_id_or_key='WI-1'), call(issue_id_or_key='WI-2')])
+    create_work_item_mock.assert_called_once_with(
+        {
+            'summary': '(cloned) Summary 1',
+            'project_key': 'P1',
+            'issue_type_id': '10001',
+            'priority': '3',
+            'description': 'Description 1',
+            'duedate': datetime.today().date().strftime('%Y-%m-%d'),
+            'assignee_account_id': '1',
+            'reporter_account_id': '2',
+            'parent_key': 'WI-0',
+        }
+    )
+    transition_issue_status_mock.assert_called_once_with('WI-2', '2')
+    assert result == {
+        'key': 'WI-2',
+        'work_item': JiraIssueSearchResponse(issues=[cloned_issue]),
+    }
+
+
+@pytest.mark.asyncio
+@patch.object(APIController, 'transition_issue_status')
+@patch.object(APIController, 'create_work_item')
+@patch.object(APIController, 'get_issue')
+@patch('jiratui.commands.handler.ApplicationConfiguration')
+async def test_clone_work_item_cloning_succeeds_with_clone_status_false(
+    config_mock,
+    get_issue_mock: AsyncMock,
+    create_work_item_mock: AsyncMock,
+    transition_issue_status_mock: AsyncMock,
+    config_for_testing,
+):
+    # GIVEN
+    issue = JiraIssue(
+        id='1',
+        summary='Summary 1',
+        description='Description 1',
+        key='WI-1',
+        parent_issue_key='WI-0',
+        status=IssueStatus(id='2', name='In Progress'),
+        issue_type=IssueType(id='10001', name='Bug'),
+        priority=IssuePriority(id='3', name='Medium'),
+        assignee=JiraUser(account_id='1', display_name='Bart Simpson', active=True),
+        reporter=JiraUser(account_id='2', display_name='Homer Simpson', active=True),
+        due_date=datetime.today().date(),
+        project=Project(id='1', name='Project 1', key='P1'),
+    )
+    cloned_issue = JiraIssue(
+        id='2',
+        summary='(cloned) Summary 1',
+        description='Description 1',
+        key='WI-1',
+        parent_issue_key='WI-0',
+        status=IssueStatus(id='2', name='In Progress'),
+        issue_type=IssueType(id='10001', name='Bug'),
+        priority=IssuePriority(id='3', name='Medium'),
+        assignee=JiraUser(account_id='1', display_name='Bart Simpson', active=True),
+        reporter=JiraUser(account_id='2', display_name='Homer Simpson', active=True),
+        due_date=datetime.today().date(),
+        project=Project(id='1', name='Project 1', key='P1'),
+    )
+    config_mock.return_value = config_for_testing
+    get_issue_mock.side_effect = [
+        APIControllerResponse(result=JiraIssueSearchResponse(issues=[issue])),
+        APIControllerResponse(result=JiraIssueSearchResponse(issues=[cloned_issue])),
+    ]
+    create_work_item_mock.return_value = APIControllerResponse(
+        result=JiraBaseIssue(id='2', key='WI-2')
+    )
+    handler = CommandHandler()
+    # WHEN
+    result = await handler.clone_work_item('WI-1', clone_status=False)
+    # THEN
+    get_issue_mock.assert_has_calls([call(issue_id_or_key='WI-1'), call(issue_id_or_key='WI-2')])
+    create_work_item_mock.assert_called_once_with(
+        {
+            'summary': '(cloned) Summary 1',
+            'project_key': 'P1',
+            'issue_type_id': '10001',
+            'priority': '3',
+            'description': 'Description 1',
+            'duedate': datetime.today().date().strftime('%Y-%m-%d'),
+            'assignee_account_id': '1',
+            'reporter_account_id': '2',
+            'parent_key': 'WI-0',
+        }
+    )
+    transition_issue_status_mock.assert_not_called()
+    assert result == {
+        'key': 'WI-2',
+        'work_item': JiraIssueSearchResponse(issues=[cloned_issue]),
+    }
+
+
+@pytest.mark.asyncio
+@patch.object(APIController, 'transition_issue_status')
+@patch.object(APIController, 'create_work_item')
+@patch.object(APIController, 'get_issue')
+@patch('jiratui.commands.handler.ApplicationConfiguration')
+async def test_clone_work_item_cloning_fails_to_get_cloned_item(
+    config_mock,
+    get_issue_mock: AsyncMock,
+    create_work_item_mock: AsyncMock,
+    transition_issue_status_mock: AsyncMock,
+    config_for_testing,
+):
+    # GIVEN
+    issue = JiraIssue(
+        id='1',
+        summary='Summary 1',
+        description='Description 1',
+        key='WI-1',
+        parent_issue_key='WI-0',
+        status=IssueStatus(id='2', name='In Progress'),
+        issue_type=IssueType(id='10001', name='Bug'),
+        priority=IssuePriority(id='3', name='Medium'),
+        assignee=JiraUser(account_id='1', display_name='Bart Simpson', active=True),
+        reporter=JiraUser(account_id='2', display_name='Homer Simpson', active=True),
+        due_date=datetime.today().date(),
+        project=Project(id='1', name='Project 1', key='P1'),
+    )
+    config_mock.return_value = config_for_testing
+    get_issue_mock.side_effect = [
+        APIControllerResponse(result=JiraIssueSearchResponse(issues=[issue])),
+        ValueError('some error'),
+    ]
+    create_work_item_mock.return_value = APIControllerResponse(
+        result=JiraBaseIssue(id='2', key='WI-2')
+    )
+    handler = CommandHandler()
+    # WHEN
+    with pytest.raises(
+        CLIException,
+        match='An error occurred while trying to retrieve the cloned item with key WI-2',
+    ):
+        await handler.clone_work_item('WI-1', clone_status=False)
+    # THEN
+    get_issue_mock.assert_has_calls([call(issue_id_or_key='WI-1'), call(issue_id_or_key='WI-2')])
+    create_work_item_mock.assert_called_once_with(
+        {
+            'summary': '(cloned) Summary 1',
+            'project_key': 'P1',
+            'issue_type_id': '10001',
+            'priority': '3',
+            'description': 'Description 1',
+            'duedate': datetime.today().date().strftime('%Y-%m-%d'),
+            'assignee_account_id': '1',
+            'reporter_account_id': '2',
+            'parent_key': 'WI-0',
+        }
+    )
+    transition_issue_status_mock.assert_not_called()
+
+
+@pytest.mark.asyncio
+@patch.object(APIController, 'transition_issue_status')
+@patch.object(APIController, 'create_work_item')
+@patch.object(APIController, 'get_issue')
+@patch('jiratui.commands.handler.ApplicationConfiguration')
+async def test_clone_work_item_cloning_fails_to_get_cloned_item_without_exception(
+    config_mock,
+    get_issue_mock: AsyncMock,
+    create_work_item_mock: AsyncMock,
+    transition_issue_status_mock: AsyncMock,
+    config_for_testing,
+):
+    # GIVEN
+    issue = JiraIssue(
+        id='1',
+        summary='Summary 1',
+        description='Description 1',
+        key='WI-1',
+        parent_issue_key='WI-0',
+        status=IssueStatus(id='2', name='In Progress'),
+        issue_type=IssueType(id='10001', name='Bug'),
+        priority=IssuePriority(id='3', name='Medium'),
+        assignee=JiraUser(account_id='1', display_name='Bart Simpson', active=True),
+        reporter=JiraUser(account_id='2', display_name='Homer Simpson', active=True),
+        due_date=datetime.today().date(),
+        project=Project(id='1', name='Project 1', key='P1'),
+    )
+    config_mock.return_value = config_for_testing
+    get_issue_mock.side_effect = [
+        APIControllerResponse(result=JiraIssueSearchResponse(issues=[issue])),
+        APIControllerResponse(success=False),
+    ]
+    create_work_item_mock.return_value = APIControllerResponse(
+        result=JiraBaseIssue(id='2', key='WI-2')
+    )
+    handler = CommandHandler()
+    # WHEN
+    with pytest.raises(CLIException, match=re.escape('Not Found: (cloned) item with key WI-2')):
+        await handler.clone_work_item('WI-1', clone_status=False)
+    # THEN
+    get_issue_mock.assert_has_calls([call(issue_id_or_key='WI-1'), call(issue_id_or_key='WI-2')])
+    create_work_item_mock.assert_called_once_with(
+        {
+            'summary': '(cloned) Summary 1',
+            'project_key': 'P1',
+            'issue_type_id': '10001',
+            'priority': '3',
+            'description': 'Description 1',
+            'duedate': datetime.today().date().strftime('%Y-%m-%d'),
+            'assignee_account_id': '1',
+            'reporter_account_id': '2',
+            'parent_key': 'WI-0',
+        }
+    )
+    transition_issue_status_mock.assert_not_called()
+
+
+@pytest.mark.asyncio
+@patch.object(APIController, 'transition_issue_status')
+@patch.object(APIController, 'create_work_item')
+@patch.object(APIController, 'get_issue')
+@patch('jiratui.commands.handler.ApplicationConfiguration')
+async def test_clone_work_item_cloning_succeeds_without_cloning_some_fields(
+    config_mock,
+    get_issue_mock: AsyncMock,
+    create_work_item_mock: AsyncMock,
+    transition_issue_status_mock: AsyncMock,
+    config_for_testing,
+):
+    # GIVEN
+    issue = JiraIssue(
+        id='1',
+        summary='Summary 1',
+        description='Description 1',
+        key='WI-1',
+        status=IssueStatus(id='2', name='In Progress'),
+        issue_type=IssueType(id='10001', name='Bug'),
+        project=Project(id='1', name='Project 1', key='P1'),
+    )
+    cloned_issue = JiraIssue(
+        id='2',
+        summary='(cloned) Summary 1',
+        description='Description 1',
+        key='WI-1',
+        parent_issue_key=None,
+        status=IssueStatus(id='2', name='In Progress'),
+        issue_type=IssueType(id='10001', name='Bug'),
+        priority=None,
+        assignee=None,
+        reporter=None,
+        due_date=None,
+        project=Project(id='1', name='Project 1', key='P1'),
+    )
+    config_mock.return_value = config_for_testing
+    get_issue_mock.side_effect = [
+        APIControllerResponse(result=JiraIssueSearchResponse(issues=[issue])),
+        APIControllerResponse(result=JiraIssueSearchResponse(issues=[cloned_issue])),
+    ]
+    create_work_item_mock.return_value = APIControllerResponse(
+        result=JiraBaseIssue(id='2', key='WI-2')
+    )
+    handler = CommandHandler()
+    # WHEN
+    result = await handler.clone_work_item('WI-1', clone_status=False)
+    # THEN
+    get_issue_mock.assert_has_calls([call(issue_id_or_key='WI-1'), call(issue_id_or_key='WI-2')])
+    create_work_item_mock.assert_called_once_with(
+        {
+            'summary': '(cloned) Summary 1',
+            'project_key': 'P1',
+            'issue_type_id': '10001',
+            'description': 'Description 1',
+        }
+    )
+    transition_issue_status_mock.assert_not_called()
+    assert result == {
+        'key': 'WI-2',
+        'work_item': JiraIssueSearchResponse(issues=[cloned_issue]),
+    }
+
+
+@pytest.mark.asyncio
+@patch.object(APIController, 'transition_issue_status')
+@patch.object(APIController, 'create_work_item')
+@patch.object(APIController, 'get_issue')
+@patch('jiratui.commands.handler.ApplicationConfiguration')
+async def test_clone_work_item_cloning_succeeds_with_custom_summary(
+    config_mock,
+    get_issue_mock: AsyncMock,
+    create_work_item_mock: AsyncMock,
+    transition_issue_status_mock: AsyncMock,
+    config_for_testing,
+):
+    # GIVEN
+    issue = JiraIssue(
+        id='1',
+        summary='Summary 1',
+        description='Description 1',
+        key='WI-1',
+        status=IssueStatus(id='2', name='In Progress'),
+        issue_type=IssueType(id='10001', name='Bug'),
+        project=Project(id='1', name='Project 1', key='P1'),
+    )
+    cloned_issue = JiraIssue(
+        id='2',
+        summary='Custom summary',
+        description='Description 1',
+        key='WI-1',
+        status=IssueStatus(id='2', name='In Progress'),
+        issue_type=IssueType(id='10001', name='Bug'),
+        project=Project(id='1', name='Project 1', key='P1'),
+    )
+    config_mock.return_value = config_for_testing
+    get_issue_mock.side_effect = [
+        APIControllerResponse(result=JiraIssueSearchResponse(issues=[issue])),
+        APIControllerResponse(result=JiraIssueSearchResponse(issues=[cloned_issue])),
+    ]
+    create_work_item_mock.return_value = APIControllerResponse(
+        result=JiraBaseIssue(id='2', key='WI-2')
+    )
+    handler = CommandHandler()
+    # WHEN
+    result = await handler.clone_work_item('WI-1', clone_status=False, summary='Custom summary')
+    # THEN
+    get_issue_mock.assert_has_calls([call(issue_id_or_key='WI-1'), call(issue_id_or_key='WI-2')])
+    create_work_item_mock.assert_called_once_with(
+        {
+            'summary': 'Custom summary',
+            'project_key': 'P1',
+            'issue_type_id': '10001',
+            'description': 'Description 1',
+        }
+    )
+    transition_issue_status_mock.assert_not_called()
+    assert result == {
+        'key': 'WI-2',
+        'work_item': JiraIssueSearchResponse(issues=[cloned_issue]),
+    }
+
+
+@pytest.mark.asyncio
+@patch('jiratui.commands.handler.ApplicationConfiguration')
+@patch.object(CommandHandler, 'jira_account_id', PropertyMock(return_value='12345'))
+@patch.object(CommandHandler, 'get_create_metadata')
+@patch.object(APIController, 'create_work_item')
+async def test_create_work_item_without_user_input(
+    create_work_item_mock: AsyncMock,
+    get_create_metadata_mock: AsyncMock,
+    config_mock,
+    config_for_testing,
+):
+    # GIVEN
+    config_mock.return_value = config_for_testing
+    handler = CommandHandler()
+    create_work_item_mock.return_value = APIControllerResponse(
+        result=JiraBaseIssue(id='1', key='WI-1')
+    )
+    get_create_metadata_mock.return_value = {
+        'metadata': {
+            'fields': [
+                {'fieldId': 'summary', 'required': True},
+                {'fieldId': 'issuetype', 'required': True},
+                {'fieldId': 'project', 'required': True},
+                {'fieldId': 'reporter', 'required': True},
+            ]
+        }
+    }
+    # WHEN
+    result = await handler.create_work_item('P1', '1', summary='Custom summary')
+    # THEN
+    assert result == {'key': 'WI-1', 'status_transitioned': None}
+    get_create_metadata_mock.assert_awaited_once_with('P1', '1')
+    create_work_item_mock.assert_awaited_once_with(
+        {
+            'project_key': 'P1',
+            'issue_type_id': '1',
+            'summary': 'Custom summary',
+            'reporter_account_id': '12345',
+        }
+    )
+
+
+@pytest.mark.asyncio
+@patch('jiratui.commands.handler.ApplicationConfiguration')
+@patch.object(CommandHandler, 'jira_account_id', PropertyMock(return_value='12345'))
+@patch.object(CommandHandler, 'get_create_metadata')
+@patch.object(APIController, 'create_work_item')
+async def test_create_work_item_missing_metadata(
+    create_work_item_mock: AsyncMock,
+    get_create_metadata_mock: AsyncMock,
+    config_mock,
+    config_for_testing,
+):
+    # GIVEN
+    config_mock.return_value = config_for_testing
+    handler = CommandHandler()
+    create_work_item_mock.return_value = APIControllerResponse(
+        result=JiraBaseIssue(id='1', key='WI-1')
+    )
+    get_create_metadata_mock.return_value = None
+    # WHEN
+    with pytest.raises(CLIException, match='Unable to retrieve metadata for creating the item'):
+        await handler.create_work_item('P1', '1', summary='Custom summary')
+    # THEN
+    get_create_metadata_mock.assert_awaited_once_with('P1', '1')
+    create_work_item_mock.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@patch('jiratui.commands.handler.ApplicationConfiguration')
+@patch.object(CommandHandler, 'jira_account_id', PropertyMock(return_value='12345'))
+@patch.object(CommandHandler, 'get_create_metadata')
+@patch.object(APIController, 'create_work_item')
+async def test_create_work_item_without_user_input_creation_fails(
+    create_work_item_mock: AsyncMock,
+    get_create_metadata_mock: AsyncMock,
+    config_mock,
+    config_for_testing,
+):
+    # GIVEN
+    config_mock.return_value = config_for_testing
+    handler = CommandHandler()
+    create_work_item_mock.return_value = APIControllerResponse(success=False, error='Some error')
+    get_create_metadata_mock.return_value = {
+        'metadata': {
+            'fields': [
+                {'fieldId': 'summary', 'required': True},
+                {'fieldId': 'issuetype', 'required': True},
+                {'fieldId': 'project', 'required': True},
+                {'fieldId': 'reporter', 'required': True},
+            ]
+        }
+    }
+    # WHEN
+    with pytest.raises(
+        CLIException,
+        match='Some error',
+    ):
+        await handler.create_work_item('P1', '1', summary='Custom summary')
+    # THEN
+    get_create_metadata_mock.assert_awaited_once_with('P1', '1')
+    create_work_item_mock.assert_awaited_once_with(
+        {
+            'project_key': 'P1',
+            'issue_type_id': '1',
+            'summary': 'Custom summary',
+            'reporter_account_id': '12345',
+        }
+    )
+
+
+@pytest.mark.asyncio
+@patch('jiratui.commands.handler.ApplicationConfiguration')
+@patch.object(CommandHandler, 'jira_account_id', PropertyMock(return_value='12345'))
+@patch.object(CommandHandler, 'get_create_metadata')
+@patch.object(APIController, 'create_work_item')
+async def test_create_work_item_without_user_input_unsupported_required_fields(
+    create_work_item_mock: AsyncMock,
+    get_create_metadata_mock: AsyncMock,
+    config_mock,
+    config_for_testing,
+):
+    # GIVEN
+    config_mock.return_value = config_for_testing
+    handler = CommandHandler()
+    create_work_item_mock.return_value = APIControllerResponse(
+        result=JiraBaseIssue(id='1', key='WI-1')
+    )
+    get_create_metadata_mock.return_value = {
+        'metadata': {
+            'fields': [
+                {'fieldId': 'summary', 'required': True},
+                {'fieldId': 'issuetype', 'required': True},
+                {'fieldId': 'project', 'required': True},
+                {'fieldId': 'reporter', 'required': True},
+                {'fieldId': 'duedate', 'required': True},
+            ]
+        }
+    }
+    # WHEN
+    with pytest.raises(
+        CLIException,
+        match='Creating this type of work item for the given project requires the fields: duedate, issuetype, project, reporter, summary. This is not supported via the CLI. Use the UI application instead.',
+    ):
+        await handler.create_work_item('P1', '1', summary='Custom summary')
+    # THEN
+    get_create_metadata_mock.assert_awaited_once_with('P1', '1')
+    create_work_item_mock.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@patch('jiratui.commands.handler.ApplicationConfiguration')
+@patch.object(CommandHandler, 'jira_account_id', PropertyMock(return_value=None))
+@patch.object(CommandHandler, 'get_create_metadata')
+@patch.object(APIController, 'create_work_item')
+async def test_create_work_item_without_user_input_missing_jira_account_id(
+    create_work_item_mock: AsyncMock,
+    get_create_metadata_mock: AsyncMock,
+    config_mock,
+    config_for_testing,
+):
+    # GIVEN
+    config_mock.return_value = config_for_testing
+    handler = CommandHandler()
+    create_work_item_mock.return_value = APIControllerResponse(
+        result=JiraBaseIssue(id='1', key='WI-1')
+    )
+    get_create_metadata_mock.return_value = {
+        'metadata': {
+            'fields': [
+                {'fieldId': 'summary', 'required': True},
+                {'fieldId': 'issuetype', 'required': True},
+                {'fieldId': 'project', 'required': True},
+                {'fieldId': 'reporter', 'required': True},
+            ]
+        }
+    }
+    # WHEN
+    with pytest.raises(
+        CLIException,
+        match="Creating this type of work item via the CLI requires your user's Jira account ID to be defined in the configuration file. This is required to set the reporter of the issue.",
+    ):
+        await handler.create_work_item('P1', '1', summary='Custom summary')
+    # THEN
+    get_create_metadata_mock.assert_awaited_once_with('P1', '1')
+    create_work_item_mock.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@patch('jiratui.commands.handler.ApplicationConfiguration')
+@patch.object(CommandHandler, 'jira_account_id', PropertyMock(return_value='12345'))
+@patch.object(CommandHandler, 'projects')
+@patch.object(CommandHandler, 'get_create_metadata')
+@patch.object(APIController, 'create_work_item')
+async def test_create_work_item_ask_user_input_project_key_no_projects_found(
+    create_work_item_mock: AsyncMock,
+    get_create_metadata_mock: AsyncMock,
+    projects_mock: AsyncMock,
+    config_mock,
+    config_for_testing,
+):
+    # GIVEN
+    config_mock.return_value = config_for_testing
+    handler = CommandHandler()
+    create_work_item_mock.return_value = APIControllerResponse(
+        result=JiraBaseIssue(id='1', key='WI-1')
+    )
+    get_create_metadata_mock.return_value = {
+        'metadata': {
+            'fields': [
+                {'fieldId': 'summary', 'required': True},
+                {'fieldId': 'issuetype', 'required': True},
+                {'fieldId': 'project', 'required': True},
+                {'fieldId': 'reporter', 'required': True},
+            ]
+        }
+    }
+    projects_mock.return_value = []
+    # WHEN
+    with pytest.raises(CLIException, match='No project was found'):
+        await handler.create_work_item(None, '1', summary='Custom summary')
+    # THEN
+    projects_mock.assert_awaited_once()
+    get_create_metadata_mock.assert_not_awaited()
+    create_work_item_mock.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@patch('jiratui.commands.handler.ApplicationConfiguration')
+@patch.object(CommandHandler, 'jira_account_id', PropertyMock(return_value='12345'))
+@patch.object(questionary.Question, 'ask_async')
+@patch.object(CommandHandler, 'projects')
+@patch.object(CommandHandler, 'get_create_metadata')
+@patch.object(APIController, 'create_work_item')
+async def test_create_work_item_ask_user_input_project_key_no_project_provided(
+    create_work_item_mock: AsyncMock,
+    get_create_metadata_mock: AsyncMock,
+    projects_mock: AsyncMock,
+    ask_async_mock: AsyncMock,
+    config_mock,
+    config_for_testing,
+):
+    # GIVEN
+    config_mock.return_value = config_for_testing
+    handler = CommandHandler()
+    create_work_item_mock.return_value = APIControllerResponse(
+        result=JiraBaseIssue(id='1', key='WI-1')
+    )
+    get_create_metadata_mock.return_value = {
+        'metadata': {
+            'fields': [
+                {'fieldId': 'summary', 'required': True},
+                {'fieldId': 'issuetype', 'required': True},
+                {'fieldId': 'project', 'required': True},
+                {'fieldId': 'reporter', 'required': True},
+            ]
+        }
+    }
+    projects_mock.return_value = [Project(id='1', key='P2', name='P2')]
+    ask_async_mock.return_value = ''
+    # WHEN
+    with pytest.raises(CLIException, match='Validation Error: the project/space key is required'):
+        await handler.create_work_item(None, '1', summary='Custom summary')
+    # THEN
+    ask_async_mock.assert_awaited_once()
+    projects_mock.assert_awaited_once()
+    get_create_metadata_mock.assert_not_awaited()
+    create_work_item_mock.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@patch('jiratui.commands.handler.ApplicationConfiguration')
+@patch.object(CommandHandler, 'jira_account_id', PropertyMock(return_value='12345'))
+@patch.object(questionary.Question, 'ask_async')
+@patch.object(CommandHandler, 'projects')
+@patch.object(CommandHandler, 'get_create_metadata')
+@patch.object(APIController, 'create_work_item')
+async def test_create_work_item_ask_user_input_project_key_provided(
+    create_work_item_mock: AsyncMock,
+    get_create_metadata_mock: AsyncMock,
+    projects_mock: AsyncMock,
+    ask_async_mock: AsyncMock,
+    config_mock,
+    config_for_testing,
+):
+    # GIVEN
+    config_mock.return_value = config_for_testing
+    handler = CommandHandler()
+    create_work_item_mock.return_value = APIControllerResponse(
+        result=JiraBaseIssue(id='1', key='WI-1')
+    )
+    get_create_metadata_mock.return_value = {
+        'metadata': {
+            'fields': [
+                {'fieldId': 'summary', 'required': True},
+                {'fieldId': 'issuetype', 'required': True},
+                {'fieldId': 'project', 'required': True},
+                {'fieldId': 'reporter', 'required': True},
+            ]
+        }
+    }
+    projects_mock.return_value = [Project(id='1', key='P2', name='P2')]
+    ask_async_mock.return_value = 'P2'
+    # WHEN
+    await handler.create_work_item(None, '1', summary='Custom summary')
+    # THEN
+    ask_async_mock.assert_awaited_once()
+    projects_mock.assert_awaited_once()
+    get_create_metadata_mock.assert_awaited_once_with('P2', '1')
+    create_work_item_mock.assert_awaited_once_with(
+        {
+            'project_key': 'P2',
+            'issue_type_id': '1',
+            'summary': 'Custom summary',
+            'reporter_account_id': '12345',
+        }
+    )
+
+
+@pytest.mark.asyncio
+@patch('jiratui.commands.handler.ApplicationConfiguration')
+@patch.object(CommandHandler, 'jira_account_id', PropertyMock(return_value='12345'))
+@patch.object(questionary.Question, 'ask_async')
+@patch.object(CommandHandler, 'work_item_types_by_project')
+@patch.object(CommandHandler, 'get_create_metadata')
+@patch.object(APIController, 'create_work_item')
+async def test_create_work_item_ask_user_input_item_type_no_type_provided(
+    create_work_item_mock: AsyncMock,
+    get_create_metadata_mock: AsyncMock,
+    work_item_types_by_project_mock: AsyncMock,
+    ask_async_mock: AsyncMock,
+    config_mock,
+    config_for_testing,
+):
+    # GIVEN
+    config_mock.return_value = config_for_testing
+    handler = CommandHandler()
+    create_work_item_mock.return_value = APIControllerResponse(
+        result=JiraBaseIssue(id='1', key='WI-1')
+    )
+    get_create_metadata_mock.return_value = {
+        'metadata': {
+            'fields': [
+                {'fieldId': 'summary', 'required': True},
+                {'fieldId': 'issuetype', 'required': True},
+                {'fieldId': 'project', 'required': True},
+                {'fieldId': 'reporter', 'required': True},
+            ]
+        }
+    }
+    work_item_types_by_project_mock.return_value = [IssueType(id='1', name='Task')]
+    ask_async_mock.return_value = ''
+    # WHEN
+    with pytest.raises(CLIException, match='Validation Error: the type of work item is required'):
+        await handler.create_work_item('P1', None, summary='Custom summary')
+    # THEN
+    ask_async_mock.assert_awaited_once()
+    get_create_metadata_mock.assert_not_awaited()
+    create_work_item_mock.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@patch('jiratui.commands.handler.ApplicationConfiguration')
+@patch.object(CommandHandler, 'jira_account_id', PropertyMock(return_value='12345'))
+@patch.object(questionary.Question, 'ask_async')
+@patch.object(CommandHandler, 'work_item_types_by_project')
+@patch.object(CommandHandler, 'get_create_metadata')
+@patch.object(APIController, 'create_work_item')
+async def test_create_work_item_ask_user_input_item_type_provided(
+    create_work_item_mock: AsyncMock,
+    get_create_metadata_mock: AsyncMock,
+    work_item_types_by_project_mock: AsyncMock,
+    ask_async_mock: AsyncMock,
+    config_mock,
+    config_for_testing,
+):
+    # GIVEN
+    config_mock.return_value = config_for_testing
+    handler = CommandHandler()
+    create_work_item_mock.return_value = APIControllerResponse(
+        result=JiraBaseIssue(id='1', key='WI-1')
+    )
+    get_create_metadata_mock.return_value = {
+        'metadata': {
+            'fields': [
+                {'fieldId': 'summary', 'required': True},
+                {'fieldId': 'issuetype', 'required': True},
+                {'fieldId': 'project', 'required': True},
+                {'fieldId': 'reporter', 'required': True},
+            ]
+        }
+    }
+    work_item_types_by_project_mock.return_value = [IssueType(id='1', name='Task')]
+    ask_async_mock.return_value = '10001'
+    # WHEN
+    await handler.create_work_item('P1', None, summary='Custom summary')
+    # THEN
+    ask_async_mock.assert_awaited_once()
+    get_create_metadata_mock.assert_awaited_once_with('P1', '10001')
+    create_work_item_mock.assert_awaited_once_with(
+        {
+            'project_key': 'P1',
+            'issue_type_id': '10001',
+            'summary': 'Custom summary',
+            'reporter_account_id': '12345',
+        }
+    )
+
+
+@pytest.mark.asyncio
+@patch('jiratui.commands.handler.ApplicationConfiguration')
+@patch.object(CommandHandler, 'jira_account_id', PropertyMock(return_value='12345'))
+@patch.object(questionary.Question, 'ask_async')
+@patch.object(CommandHandler, 'projects')
+@patch.object(CommandHandler, 'get_create_metadata')
+@patch.object(APIController, 'create_work_item')
+async def test_create_work_item_ask_user_input_summary_provided(
+    create_work_item_mock: AsyncMock,
+    get_create_metadata_mock: AsyncMock,
+    projects_mock: AsyncMock,
+    ask_async_mock: AsyncMock,
+    config_mock,
+    config_for_testing,
+):
+    # GIVEN
+    config_mock.return_value = config_for_testing
+    handler = CommandHandler()
+    create_work_item_mock.return_value = APIControllerResponse(
+        result=JiraBaseIssue(id='1', key='WI-1')
+    )
+    get_create_metadata_mock.return_value = {
+        'metadata': {
+            'fields': [
+                {'fieldId': 'summary', 'required': True},
+                {'fieldId': 'issuetype', 'required': True},
+                {'fieldId': 'project', 'required': True},
+                {'fieldId': 'reporter', 'required': True},
+            ]
+        }
+    }
+    ask_async_mock.return_value = 'Test summary'
+    # WHEN
+    await handler.create_work_item('P1', '1', None)
+    # THEN
+    ask_async_mock.assert_awaited_once()
+    projects_mock.assert_not_awaited()
+    get_create_metadata_mock.assert_awaited_once_with('P1', '1')
+    create_work_item_mock.assert_awaited_once_with(
+        {
+            'project_key': 'P1',
+            'issue_type_id': '1',
+            'summary': 'Test summary',
+            'reporter_account_id': '12345',
+        }
+    )
+
+
+@pytest.mark.asyncio
+@patch('jiratui.commands.handler.ApplicationConfiguration')
+@patch.object(CommandHandler, 'jira_account_id', PropertyMock(return_value='12345'))
+@patch.object(questionary.Question, 'ask_async')
+@patch.object(CommandHandler, 'get_create_metadata')
+@patch.object(APIController, 'create_work_item')
+async def test_create_work_item_ask_user_required_parent_key(
+    create_work_item_mock: AsyncMock,
+    get_create_metadata_mock: AsyncMock,
+    ask_async_mock: AsyncMock,
+    config_mock,
+    config_for_testing,
+):
+    # GIVEN
+    config_mock.return_value = config_for_testing
+    handler = CommandHandler()
+    create_work_item_mock.return_value = APIControllerResponse(
+        result=JiraBaseIssue(id='1', key='WI-1')
+    )
+    get_create_metadata_mock.return_value = {
+        'metadata': {
+            'fields': [
+                {'fieldId': 'summary', 'required': True},
+                {'fieldId': 'issuetype', 'required': True},
+                {'fieldId': 'project', 'required': True},
+                {'fieldId': 'reporter', 'required': True},
+                {'fieldId': 'parent', 'required': True},
+            ]
+        }
+    }
+    ask_async_mock.return_value = 'P3'
+    # WHEN
+    await handler.create_work_item('P1', '1', 'Test summary')
+    # THEN
+    ask_async_mock.assert_awaited_once()
+    get_create_metadata_mock.assert_awaited_once_with('P1', '1')
+    create_work_item_mock.assert_awaited_once_with(
+        {
+            'project_key': 'P1',
+            'issue_type_id': '1',
+            'summary': 'Test summary',
+            'reporter_account_id': '12345',
+            'parent_key': 'P3',
+        }
+    )
+
+
+@pytest.mark.asyncio
+@patch('jiratui.commands.handler.ApplicationConfiguration')
+@patch.object(CommandHandler, 'jira_account_id', PropertyMock(return_value='12345'))
+@patch.object(questionary.Question, 'ask_async')
+@patch.object(CommandHandler, 'get_create_metadata')
+@patch.object(APIController, 'create_work_item')
+async def test_create_work_item_parent_key_not_required(
+    create_work_item_mock: AsyncMock,
+    get_create_metadata_mock: AsyncMock,
+    ask_async_mock: AsyncMock,
+    config_mock,
+    config_for_testing,
+):
+    # GIVEN
+    config_mock.return_value = config_for_testing
+    handler = CommandHandler()
+    create_work_item_mock.return_value = APIControllerResponse(
+        result=JiraBaseIssue(id='1', key='WI-1')
+    )
+    get_create_metadata_mock.return_value = {
+        'metadata': {
+            'fields': [
+                {'fieldId': 'summary', 'required': True},
+                {'fieldId': 'issuetype', 'required': True},
+                {'fieldId': 'project', 'required': True},
+                {'fieldId': 'reporter', 'required': True},
+            ]
+        }
+    }
+    ask_async_mock.return_value = 'P3'
+    # WHEN
+    await handler.create_work_item('P1', '1', 'Test summary')
+    # THEN
+    ask_async_mock.assert_not_awaited()
+    get_create_metadata_mock.assert_awaited_once_with('P1', '1')
+    create_work_item_mock.assert_awaited_once_with(
+        {
+            'project_key': 'P1',
+            'issue_type_id': '1',
+            'summary': 'Test summary',
+            'reporter_account_id': '12345',
+        }
+    )
+
+
+@pytest.mark.asyncio
+@patch('jiratui.commands.handler.ApplicationConfiguration')
+@patch.object(CommandHandler, 'jira_account_id', PropertyMock(return_value='12345'))
+@patch.object(questionary.Question, 'ask_async')
+@patch.object(APIController, 'transition_issue_status')
+@patch.object(APIController, 'get_project_statuses')
+@patch.object(CommandHandler, 'get_create_metadata')
+@patch.object(APIController, 'create_work_item')
+async def test_create_work_item_with_status_transition_success(
+    create_work_item_mock: AsyncMock,
+    get_create_metadata_mock: AsyncMock,
+    get_project_statuses_mock: AsyncMock,
+    transition_issue_status_mock: AsyncMock,
+    ask_async_mock: AsyncMock,
+    config_mock,
+    config_for_testing,
+):
+    # GIVEN
+    config_mock.return_value = config_for_testing
+    handler = CommandHandler()
+    create_work_item_mock.return_value = APIControllerResponse(
+        result=JiraBaseIssue(id='1', key='WI-1')
+    )
+    get_create_metadata_mock.return_value = {
+        'metadata': {
+            'fields': [
+                {'fieldId': 'summary', 'required': True},
+                {'fieldId': 'issuetype', 'required': True},
+                {'fieldId': 'project', 'required': True},
+                {'fieldId': 'reporter', 'required': True},
+            ]
+        }
+    }
+    get_project_statuses_mock.return_value = APIControllerResponse(
+        success=True,
+        result={
+            '1': {
+                'issue_type_statuses': [
+                    IssueStatus(name='In Progress', id='1234'),
+                    IssueStatus(name='In Review', id='5678'),
+                ]
+            }
+        },
+    )
+    ask_async_mock.return_value = '1234'
+    transition_issue_status_mock.return_value = APIControllerResponse()
+    # WHEN
+    result = await handler.create_work_item('P1', '1', summary='Custom summary', with_status=True)
+    # THEN
+    assert result == {'key': 'WI-1', 'status_transitioned': True}
+    get_create_metadata_mock.assert_awaited_once_with('P1', '1')
+    create_work_item_mock.assert_awaited_once_with(
+        {
+            'project_key': 'P1',
+            'issue_type_id': '1',
+            'summary': 'Custom summary',
+            'reporter_account_id': '12345',
+        }
+    )
+    get_project_statuses_mock.assert_awaited_once_with('P1')
+    transition_issue_status_mock.assert_awaited_once_with('WI-1', '1234')
+
+
+@pytest.mark.asyncio
+@patch('jiratui.commands.handler.ApplicationConfiguration')
+@patch.object(CommandHandler, 'jira_account_id', PropertyMock(return_value='12345'))
+@patch.object(questionary.Question, 'ask_async')
+@patch.object(APIController, 'transition_issue_status')
+@patch.object(APIController, 'get_project_statuses')
+@patch.object(CommandHandler, 'get_create_metadata')
+@patch.object(APIController, 'create_work_item')
+async def test_create_work_item_with_status_transition_fails(
+    create_work_item_mock: AsyncMock,
+    get_create_metadata_mock: AsyncMock,
+    get_project_statuses_mock: AsyncMock,
+    transition_issue_status_mock: AsyncMock,
+    ask_async_mock: AsyncMock,
+    config_mock,
+    config_for_testing,
+):
+    # GIVEN
+    config_mock.return_value = config_for_testing
+    handler = CommandHandler()
+    create_work_item_mock.return_value = APIControllerResponse(
+        result=JiraBaseIssue(id='1', key='WI-1')
+    )
+    get_create_metadata_mock.return_value = {
+        'metadata': {
+            'fields': [
+                {'fieldId': 'summary', 'required': True},
+                {'fieldId': 'issuetype', 'required': True},
+                {'fieldId': 'project', 'required': True},
+                {'fieldId': 'reporter', 'required': True},
+            ]
+        }
+    }
+    get_project_statuses_mock.return_value = APIControllerResponse(
+        success=True,
+        result={
+            '1': {
+                'issue_type_statuses': [
+                    IssueStatus(name='In Progress', id='1234'),
+                    IssueStatus(name='In Review', id='5678'),
+                ]
+            }
+        },
+    )
+    ask_async_mock.return_value = '1234'
+    transition_issue_status_mock.return_value = APIControllerResponse(success=False)
+    # WHEN
+    result = await handler.create_work_item('P1', '1', summary='Custom summary', with_status=True)
+    # THEN
+    assert result == {'key': 'WI-1', 'status_transitioned': False}
+    get_create_metadata_mock.assert_awaited_once_with('P1', '1')
+    create_work_item_mock.assert_awaited_once_with(
+        {
+            'project_key': 'P1',
+            'issue_type_id': '1',
+            'summary': 'Custom summary',
+            'reporter_account_id': '12345',
+        }
+    )
+    get_project_statuses_mock.assert_awaited_once_with('P1')
+    transition_issue_status_mock.assert_awaited_once_with('WI-1', '1234')
+
+
+@pytest.mark.asyncio
+@patch('jiratui.commands.handler.ApplicationConfiguration')
+@patch.object(CommandHandler, 'jira_account_id', PropertyMock(return_value='12345'))
+@patch.object(questionary.Question, 'ask_async')
+@patch.object(APIController, 'transition_issue_status')
+@patch.object(APIController, 'get_project_statuses')
+@patch.object(CommandHandler, 'get_create_metadata')
+@patch.object(APIController, 'create_work_item')
+async def test_create_work_item_with_status_no_user_selection(
+    create_work_item_mock: AsyncMock,
+    get_create_metadata_mock: AsyncMock,
+    get_project_statuses_mock: AsyncMock,
+    transition_issue_status_mock: AsyncMock,
+    ask_async_mock: AsyncMock,
+    config_mock,
+    config_for_testing,
+):
+    # GIVEN
+    config_mock.return_value = config_for_testing
+    handler = CommandHandler()
+    create_work_item_mock.return_value = APIControllerResponse(
+        result=JiraBaseIssue(id='1', key='WI-1')
+    )
+    get_create_metadata_mock.return_value = {
+        'metadata': {
+            'fields': [
+                {'fieldId': 'summary', 'required': True},
+                {'fieldId': 'issuetype', 'required': True},
+                {'fieldId': 'project', 'required': True},
+                {'fieldId': 'reporter', 'required': True},
+            ]
+        }
+    }
+    get_project_statuses_mock.return_value = APIControllerResponse(
+        success=True,
+        result={
+            '1': {
+                'issue_type_statuses': [
+                    IssueStatus(name='In Progress', id='1234'),
+                    IssueStatus(name='In Review', id='5678'),
+                ]
+            }
+        },
+    )
+    ask_async_mock.return_value = ''
+    # WHEN
+    with pytest.raises(CLIException, match=''):
+        await handler.create_work_item('P1', '1', summary='Custom summary', with_status=True)
+    # THEN
+    get_create_metadata_mock.assert_awaited_once_with('P1', '1')
+    create_work_item_mock.assert_not_awaited()
+    get_project_statuses_mock.assert_awaited_once_with('P1')
+    transition_issue_status_mock.assert_not_awaited()

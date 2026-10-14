@@ -8,9 +8,11 @@ from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, HorizontalGroup, ItemGrid, Vertical
 from textual.screen import Screen
-from textual.widgets import Button, Footer, Header, LoadingIndicator, Select, TabbedContent, TabPane
+from textual.widgets import Button, Footer, Header, LoadingIndicator, Select, TabPane
 from textual.worker import Worker
 
+from jiratui.actions.constants import SupportedActions
+from jiratui.actions.keys import get_application_key_bindings
 from jiratui.api_controller.controller import APIController, APIControllerResponse
 from jiratui.config import CONFIGURATION
 from jiratui.constants import FULL_TEXT_SEARCH_DEFAULT_MINIMUM_TERM_LENGTH, LOGGER_NAME
@@ -24,10 +26,13 @@ from jiratui.models import (
 )
 from jiratui.utils.history import HistoryEntry, HistoryManager
 from jiratui.utils.logging import JiraTUILogger
+from jiratui.utils.search import get_work_item_search_fields
+from jiratui.utils.ui_actions import Actionable, UIAction
 from jiratui.utils.urls import build_external_url_for_issue
 from jiratui.widgets.attachments.attachments import IssueAttachmentsWidget, WorkItemAttachments
 from jiratui.widgets.comments.comments import IssueCommentsWidget, WorkItemComments
 from jiratui.widgets.commons.users import JiraUserInput, UsersAutoComplete
+from jiratui.widgets.commons.widgets import ActionableTabbedContent
 from jiratui.widgets.create_work_item.screen import AddWorkItemScreen
 from jiratui.widgets.filters import (
     ActiveSprintCheckbox,
@@ -58,7 +63,7 @@ from jiratui.widgets.search import (
 from jiratui.widgets.work_item_details.details import IssueDetailsWidget
 from jiratui.widgets.work_item_info.info import WorkItemInfoContainer
 from jiratui.widgets.work_item_subtasks.subtasks import (
-    IssueChildWorkItemsWidget,
+    SubtasksWidget,
     WorkItemSubtasks,
 )
 
@@ -71,10 +76,10 @@ class WorkItemSearchResult:
     response: JiraIssueSearchResponse | None = None
 
 
-class MainScreen(Screen):
+class MainScreen(Actionable, Screen):
     """The main screen of the application.
 
-    This is the main screen of the application. It is responsible for:
+    This screen is responsible for:
 
     - handling different types of work item search
     - handling events for focusing different widgets based on custom key-bindings
@@ -87,6 +92,9 @@ class MainScreen(Screen):
     - searching types of issues for the issue type input filter
     - composing the widgets in the UI
 
+    This screen is actionable, which means that it can handle different actions as selected by the user in the
+    configuration file.
+
     **See Also**:
     - [Use Case: Filter-based search](#use-case-filter-based-search)
     - [Use Case: Text-based search](#use-case-text-based-search)
@@ -94,168 +102,57 @@ class MainScreen(Screen):
     - [Use Case: Create work items](#use-case-create-work-item)
     """
 
+    ACTIONS: list[UIAction] = []
+    # set up the key-bindings based on the configuration selected by the user
+    key_bindings: dict[str, dict] = get_application_key_bindings()
+    for supported_action_id in [
+        SupportedActions.FOCUS_PROJECT_FILTER,
+        SupportedActions.FOCUS_SEARCH_WORK_ITEM_TYPE_FILTER,
+        SupportedActions.FOCUS_SEARCH_WORK_ITEM_STATUS_FILTER,
+        SupportedActions.FOCUS_SEARCH_ASSIGNEE_FILTER,
+        SupportedActions.FOCUS_SEARCH_WORK_ITEM_KEY_FILTER,
+        SupportedActions.FOCUS_SEARCH_CREATED_FROM_FILTER,
+        SupportedActions.FOCUS_SEARCH_CREATED_UNTIL_FILTER,
+        SupportedActions.FOCUS_SEARCH_SORT_FILTER,
+        SupportedActions.FOCUS_SEARCH_SPRINT_FILTER,
+        SupportedActions.FOCUS_SEARCH_JQL,
+        SupportedActions.FOCUS_SEARCH_RESULTS,
+        SupportedActions.FOCUS_WORK_ITEM_INFORMATION_TAB,
+        SupportedActions.FOCUS_WORK_ITEM_DETAILS_TAB,
+        SupportedActions.FOCUS_WORK_ITEM_COMMENTS_TAB,
+        SupportedActions.FOCUS_WORK_ITEM_RELATED_TAB,
+        SupportedActions.FOCUS_WORK_ITEM_ATTACHMENTS_TAB,
+        SupportedActions.FOCUS_WORK_ITEM_LINKS_TAB,
+        SupportedActions.FOCUS_WORK_ITEM_SUBTASKS_TAB,
+        SupportedActions.COPY_ISSUE_KEY,
+        SupportedActions.COPY_ISSUE_URL,
+        SupportedActions.SEARCH,
+        SupportedActions.FIND_BY_TEXT,
+        SupportedActions.CREATE_WORK_ITEM,
+        SupportedActions.SHOW_RECENT_HISTORY,
+        SupportedActions.CREATE_GIT_BRANCH,
+    ]:
+        data = key_bindings.get(supported_action_id.value, {})
+        ACTIONS.append(
+            UIAction(
+                action=supported_action_id.value,
+                keys=data.get('keys', []),
+                show=data.get('show', False),
+                description=data.get('description'),
+                tooltip=data.get('tooltip', ''),
+            )
+        )
+
     BINDINGS = [
         Binding(
-            key='/',
-            action='find_by_text',
-            description='Find',
-            key_display='/',
-            tooltip='Find items using full-text search',
-            show=True,
-        ),
-        Binding(
-            key='ctrl+r',
-            action='search',
-            description='Search',
-            tooltip='Search items by search criteria',
-        ),
-        Binding(
-            key='p',
-            action='focus_widget("p")',
-            description='Focus the project selection widget',
-            show=False,
-        ),
-        Binding(
-            key='t',
-            action='focus_widget("t")',
-            description='Focus the issue type selection widget',
-            show=False,
-        ),
-        Binding(
-            key='s',
-            action='focus_widget("s")',
-            description='Focus the status selection widget',
-            show=False,
-        ),
-        Binding(
-            key='a',
-            action='focus_widget("a")',
-            description='Focus the assignee selection widget',
-            show=False,
-        ),
-        Binding(
-            key='k',
-            action='focus_widget("k")',
-            description='Focus the "work item key" input widget',
-            show=False,
-        ),
-        Binding(
-            key='f',
-            action='focus_widget("f")',
-            description='Focus the "created from" input widget',
-            show=False,
-        ),
-        Binding(
-            key='u',
-            action='focus_widget("u")',
-            description='Focus the "created until" input widget',
-            show=False,
-        ),
-        Binding(
-            key='o',
-            action='focus_widget("o")',
-            description='Focus the "Order By" selection widget',
-            show=False,
-        ),
-        Binding(
-            key='v',
-            action='focus_widget("v")',
-            description='Focus the Active Sprint Checkbox',
-            show=False,
-        ),
-        Binding(
-            key='j',
-            action='focus_widget("j")',
-            description='Focus the JQL expression input widget',
-            show=False,
-        ),
-        Binding(
-            key='1',
-            action='focus_widget("1")',
-            description='Focus the Search Results widget',
-            show=False,
-        ),
-        Binding(
-            key='2',
-            action='focus_widget("2")',
-            description='Focus the Info tab widget',
-            show=False,
-        ),
-        Binding(
-            key='3',
-            action='focus_widget("3")',
-            description='Focus the Details tab widget',
-            show=False,
-        ),
-        Binding(
-            key='4',
-            action='focus_widget("4")',
-            description='Focus the Comments tab widget',
-            show=False,
-        ),
-        Binding(
-            key='5',
-            action='focus_widget("5")',
-            description='Focus the Related tab widget',
-            show=False,
-        ),
-        Binding(
-            key='6',
-            action='focus_widget("6")',
-            description='Focus the Attachments tab widget',
-            show=False,
-        ),
-        Binding(
-            key='7',
-            action='focus_widget("7")',
-            description='Focus the Links tab widget',
-            show=False,
-        ),
-        Binding(
-            key='8',
-            action='focus_widget("8")',
-            description='Focus the Subtasks tab widget',
-            show=False,
-        ),
-        Binding(
-            key='ctrl+n',
-            action='create_work_item',
-            description='New Item',
-            show=True,
-            key_display='^n',
-        ),
-        Binding(
-            key='ctrl+k',
-            action='copy_issue_key',
-            description='Copy Key',
-            show=True,
-            key_display='^k',
-            tooltip='Copy the work item key',
-        ),
-        Binding(
-            key='ctrl+j',
-            action='copy_issue_url',
-            description='Copy URL',
-            show=True,
-            key_display='^j',
-            tooltip='Copy the work item URL',
-        ),
-        Binding(
-            key='ctrl+g',
-            action='create_git_branch',
-            description='Git',
-            show=True,
-            key_display='^g',
-            tooltip='Creates a Git branch with the key of the work item',
-        ),
-        Binding(
-            key='f7',
-            action='show_recent_history',
-            description='Recent',
-            show=True,
-            key_display='f7',
-            tooltip='Show recently viewed items',
-        ),
+            key=','.join(action.keys),
+            action=action.action,
+            show=action.show,
+            description=action.description or '',
+            tooltip=action.tooltip,
+        )
+        for action in ACTIONS
+        if isinstance(action.action, str)
     ]
 
     def __init__(
@@ -285,39 +182,19 @@ class MainScreen(Screen):
         """The position of the work item to focus and open on startup. Requires search_on_startup to be enabled."""
         self.current_loaded_work_item_key: str | None = None
         """Track the currently loaded work item key to prevent redundant reloads."""
-        # maps keys to widget ids to enable quick navigation
-        self.keys_widget_ids_mapping: dict[str, str] = {
-            'p': '#jira-project-selector',
-            't': '#jira-issue-types-selector',
-            's': '#jira-issue-status-selector',
-            'a': '#search-filters-input-assignee',
-            'k': '#input_issue_key',
-            'f': '#input_date_from',
-            'u': '#input_date_until',
-            'o': '#issue-search-order-by-selector',
-            'v': '#active-sprint-checkbox',
-            'j': '#input_search_term',
-            '1': '#search_results',
-            '2': '#work_item_info_container',
-            '3': '#issue_details',
-            '4': '#issue_comments',
-            '5': '#related_issues',
-            '6': '#attachments',
-            '7': '#issue_remote_links',
-            '8': '#issue_subtasks',
-        }
         self.config = CONFIGURATION.get()
+        self.current_key_bindings: dict[str, dict] = get_application_key_bindings()
         self.work_item_tabs_titles: dict = {}
         if self.config.show_keybinding_hints:
             self.work_item_tabs_titles = {
-                'search_results_container': 'Work Items (1)',
-                'work_item_info_container': 'Info (2)',
-                'issue_details': 'Details (3)',
-                'issue_comments': 'Comments (4)',
-                'related_issues': 'Related (5)',
-                'attachments': 'Attachments (6)',
-                'issue_remote_links': 'Links (7)',
-                'issue_subtasks': 'Subtasks (8)',
+                'search_results_container': f'Work Items ({self.current_key_bindings.get(SupportedActions.FOCUS_SEARCH_RESULTS.value, {}).get("keys", [])[0]})',
+                'work_item_info_container': f'Info ({self.current_key_bindings.get(SupportedActions.FOCUS_WORK_ITEM_INFORMATION_TAB.value, {}).get("keys", [])[0]})',
+                'issue_details': f'Details ({self.current_key_bindings.get(SupportedActions.FOCUS_WORK_ITEM_DETAILS_TAB.value, {}).get("keys", [])[0]})',
+                'issue_comments': f'Comments ({self.current_key_bindings.get(SupportedActions.FOCUS_WORK_ITEM_COMMENTS_TAB.value, {}).get("keys", [])[0]})',
+                'related_issues': f'Related ({self.current_key_bindings.get(SupportedActions.FOCUS_WORK_ITEM_RELATED_TAB.value, {}).get("keys", [])[0]})',
+                'attachments': f'Attachments ({self.current_key_bindings.get(SupportedActions.FOCUS_WORK_ITEM_ATTACHMENTS_TAB.value, {}).get("keys", [])[0]})',
+                'issue_remote_links': f'Links ({self.current_key_bindings.get(SupportedActions.FOCUS_WORK_ITEM_LINKS_TAB.value, {}).get("keys", [])[0]})',
+                'issue_subtasks': f'Subtasks ({self.current_key_bindings.get(SupportedActions.FOCUS_WORK_ITEM_SUBTASKS_TAB.value, {}).get("keys", [])[0]})',
             }
         self.__recent_history_manager = HistoryManager()
         self.logger = JiraTUILogger(logging.getLogger(LOGGER_NAME), self.config.enable_logging)
@@ -343,8 +220,8 @@ class MainScreen(Screen):
         return self.query_one('#run-button', expect_type=Button)
 
     @property
-    def tabs(self) -> TabbedContent:
-        return self.query_one(TabbedContent)
+    def tabs(self) -> ActionableTabbedContent:
+        return self.query_one('#tabs', ActionableTabbedContent)
 
     @property
     def search_results_table(self) -> IssuesSearchResultsTable:
@@ -379,8 +256,8 @@ class MainScreen(Screen):
         return self.query_one(IssueRemoteLinksWidget)
 
     @property
-    def issue_child_work_items_widget(self) -> IssueChildWorkItemsWidget:
-        return self.query_one(IssueChildWorkItemsWidget)
+    def issue_child_work_items_widget(self) -> SubtasksWidget:
+        return self.query_one(SubtasksWidget)
 
     @property
     def issue_attachments_widget(self) -> IssueAttachmentsWidget:
@@ -434,24 +311,86 @@ class MainScreen(Screen):
             yield Header(id='app-header', icon='*')
         with Vertical(id='main-container'):
             with HorizontalGroup():
-                yield ProjectSelectionInput(projects=[])
-                yield IssueTypeSelectionInput(types=[])
-                yield IssueStatusSelectionInput(statuses=[])
+                yield ProjectSelectionInput(
+                    projects=[],
+                    border_subtitle=(
+                        f'{self.current_key_bindings.get(SupportedActions.FOCUS_PROJECT_FILTER.value, {}).get("keys", [])[0]}'
+                        if self.config.show_keybinding_hints
+                        else None
+                    ),
+                )
+                yield IssueTypeSelectionInput(
+                    types=[],
+                    border_subtitle=(
+                        f'{self.current_key_bindings.get(SupportedActions.FOCUS_SEARCH_WORK_ITEM_TYPE_FILTER.value, {}).get("keys", [])[0]}'
+                        if self.config.show_keybinding_hints
+                        else None
+                    ),
+                )
+                yield IssueStatusSelectionInput(
+                    statuses=[],
+                    border_subtitle=(
+                        f'{self.current_key_bindings.get(SupportedActions.FOCUS_SEARCH_WORK_ITEM_STATUS_FILTER.value, {}).get("keys", [])[0]}'
+                        if self.config.show_keybinding_hints
+                        else None
+                    ),
+                )
                 yield JiraUserInput(
                     id='search-filters-input-assignee',
-                    border_subtitle='(a)',
+                    border_subtitle=(
+                        f'{self.current_key_bindings.get(SupportedActions.FOCUS_SEARCH_ASSIGNEE_FILTER.value, {}).get("keys", [])[0]}'
+                        if self.config.show_keybinding_hints
+                        else None
+                    ),
                     border_title='Assignee',
                 )
             with ItemGrid(classes='bottom-search-bar'):
-                yield WorkItemInputWidget(value=self.initial_work_item_key)
-                yield IssueSearchCreatedFromWidget()
-                yield IssueSearchCreatedUntilWidget()
+                yield WorkItemInputWidget(
+                    value=self.initial_work_item_key,
+                    border_subtitle=(
+                        f'{self.current_key_bindings.get(SupportedActions.FOCUS_SEARCH_WORK_ITEM_KEY_FILTER.value, {}).get("keys", [])[0]}'
+                        if self.config.show_keybinding_hints
+                        else None
+                    ),
+                )
+                yield IssueSearchCreatedFromWidget(
+                    border_subtitle=(
+                        f'{self.current_key_bindings.get(SupportedActions.FOCUS_SEARCH_CREATED_FROM_FILTER.value, {}).get("keys", [])[0]}'
+                        if self.config.show_keybinding_hints
+                        else None
+                    ),
+                )
+                yield IssueSearchCreatedUntilWidget(
+                    border_subtitle=(
+                        f'{self.current_key_bindings.get(SupportedActions.FOCUS_SEARCH_CREATED_UNTIL_FILTER.value, {}).get("keys", [])[0]}'
+                        if self.config.show_keybinding_hints
+                        else None
+                    ),
+                )
                 yield OrderByWidget(
                     WorkItemsSearchOrderBy.to_choices(),
                     initial_value=self.config.search_results_default_order.value,
+                    border_subtitle=(
+                        f'{self.current_key_bindings.get(SupportedActions.FOCUS_SEARCH_SORT_FILTER.value, {}).get("keys", [])[0]}'
+                        if self.config.show_keybinding_hints
+                        else None
+                    ),
                 )
-                yield ActiveSprintCheckbox(value=self.config.active_sprint_on_startup)
-                yield JQLSearchWidget()
+                yield ActiveSprintCheckbox(
+                    value=self.config.active_sprint_on_startup,
+                    border_subtitle=(
+                        f'{self.current_key_bindings.get(SupportedActions.FOCUS_SEARCH_SPRINT_FILTER.value, {}).get("keys", [])[0]}'
+                        if self.config.show_keybinding_hints
+                        else None
+                    ),
+                )
+                yield JQLSearchWidget(
+                    border_subtitle=(
+                        f'{self.current_key_bindings.get(SupportedActions.FOCUS_SEARCH_JQL.value, {}).get("keys", [])[0]}'
+                        if self.config.show_keybinding_hints
+                        else None
+                    ),
+                )
                 yield Button(
                     'Search',
                     id='run-button',
@@ -468,7 +407,7 @@ class MainScreen(Screen):
                 ):
                     yield DataTableSearchInput()
                     yield IssuesSearchResultsTable()
-                with TabbedContent(id='tabs'):
+                with ActionableTabbedContent(id='tabs'):
                     with TabPane(
                         title=self.work_item_tabs_titles.get('work_item_info_container', 'Info'),
                         classes='summary-description-container',
@@ -494,8 +433,8 @@ class MainScreen(Screen):
                     with TabPane(
                         title=self.work_item_tabs_titles.get('issue_subtasks', 'Subtasks')
                     ):
-                        yield IssueChildWorkItemsWidget()
-        yield Footer(show_command_palette=False)
+                        yield SubtasksWidget()
+        yield Footer(show_command_palette=False, compact=True)
 
     async def on_mount(self) -> None:
         """Mounts the widgets on the screen.
@@ -678,7 +617,7 @@ class MainScreen(Screen):
         Returns:
             A list of tuples with the name and id of every project status code.
         """
-        self.logger.info('Fetching status codes')
+
         if self.project_selector.selection:
             return await self._fetch_project_statuses(self.project_selector.selection)
         response: APIControllerResponse = await self.api.status()
@@ -738,7 +677,7 @@ class MainScreen(Screen):
         Returns:
             A list of tuples with the id of the type of issue and the name of the type of issue.
         """
-        self.logger.info('Fetching type of work items')
+
         types: list[IssueType]
         if self.project_selector.selection:
             response: APIControllerResponse = await self.api.get_issue_types_for_project(
@@ -872,6 +811,9 @@ class MainScreen(Screen):
                 next_page_token=next_page_token,
                 limit=self.config.search_results_per_page,
                 order_by=order_by,
+                fields=get_work_item_search_fields(
+                    self.app.config.search_results_columns  # type:ignore[attr-defined]
+                ),
             )
         else:
             response = await self.api.search_issues_by_page_number(
@@ -886,6 +828,9 @@ class MainScreen(Screen):
                 page=page,
                 limit=self.config.search_results_per_page,
                 order_by=order_by,
+                fields=get_work_item_search_fields(
+                    self.app.config.search_results_columns  # type:ignore[attr-defined]
+                ),
             )
 
         if not response.success or response.result is None:
@@ -900,7 +845,7 @@ class MainScreen(Screen):
         if not self.config.cloud:
             calculate_total = False
 
-        result: JiraIssueSearchResponse = response.result
+        result: JiraIssueSearchResponse | None = response.result
         estimated_total_issues: int = 0
         if calculate_total:
             counting: APIControllerResponse = await self.api.count_issues(
@@ -947,7 +892,8 @@ class MainScreen(Screen):
 
     async def _search_single_issue(self, issue_key: str) -> WorkItemSearchResult:
         response: APIControllerResponse = await self.api.get_issue(
-            issue_id_or_key=issue_key, fields=['summary', 'status', 'issuetype', 'parent']
+            issue_id_or_key=issue_key,
+            fields=['summary', 'status', 'issuetype', 'parent', 'assignee'],
         )
         if not response.success:
             self.notify(
@@ -1022,8 +968,10 @@ class MainScreen(Screen):
             callback=self._close_recent_history_screen,
         )
 
+    # NEW - Actionable Logic
+
     async def action_search(self, search_term: str | None = None) -> None:
-        """Handles the event  when the user presses the "search" button or "ctrl+r"."""
+        """Handles the event  when the user presses the "search" button."""
 
         # reset the key of the currently loaded issue to avoid not fetching the selected issue again after searching
         self.current_loaded_work_item_key = None
@@ -1060,19 +1008,59 @@ class MainScreen(Screen):
             exclusive=True,
         )
 
-    def action_focus_widget(self, key: str) -> None:
-        """Focuses a widget based on the key pressed by the user.
+    async def action_focus_project_filter(self) -> None:
+        self.set_focus(self.project_selector)
 
-        Args:
-            key: the key the user pressed in the UI.
+    async def action_focus_search_work_item_type_filter(self) -> None:
+        self.set_focus(self.issue_type_selector)
 
-        Returns:
-            Nothing.
-        """
+    async def action_focus_search_work_item_status_filter(self) -> None:
+        self.set_focus(self.issue_status_selector)
 
-        if widget_id := self.keys_widget_ids_mapping.get(key):
-            if target_widget := self.query_one(widget_id):
-                self.set_focus(target_widget)
+    async def action_focus_search_assignee_filter(self) -> None:
+        self.set_focus(self.users_selector)
+
+    async def action_focus_search_work_item_key_filter(self) -> None:
+        self.set_focus(self.issue_key_input)
+
+    async def action_focus_search_created_from_filter(self) -> None:
+        self.set_focus(self.issue_date_from_input)
+
+    async def action_focus_search_created_until_filter(self) -> None:
+        self.set_focus(self.issue_date_until_input)
+
+    async def action_focus_search_sort_filter(self) -> None:
+        self.set_focus(self.order_by_widget)
+
+    async def action_focus_search_sprint_filter(self) -> None:
+        self.set_focus(self.active_sprint_checkbox)
+
+    async def action_focus_search_jql(self) -> None:
+        self.set_focus(self.jql_expression_input)
+
+    async def action_focus_search_results(self) -> None:
+        self.set_focus(self.search_results_table)
+
+    async def action_focus_work_item_information_tab(self) -> None:
+        self.set_focus(self.issue_info_container)
+
+    async def action_focus_work_item_details_tab(self) -> None:
+        self.set_focus(self.issue_details_widget)
+
+    async def action_focus_work_item_comments_tab(self) -> None:
+        self.set_focus(self.issue_comments_widget)
+
+    async def action_focus_work_item_related_tab(self) -> None:
+        self.set_focus(self.related_issues_widget)
+
+    async def action_focus_work_item_attachments_tab(self) -> None:
+        self.set_focus(self.issue_attachments_widget)
+
+    async def action_focus_work_item_links_tab(self) -> None:
+        self.set_focus(self.issue_remote_links_widget)
+
+    async def action_focus_work_item_subtasks_tab(self) -> None:
+        self.set_focus(self.issue_child_work_items_widget)
 
     def action_copy_issue_url(self) -> None:
         """Copy to the clipboard the URL of the item currently selected in the search results."""
@@ -1092,9 +1080,6 @@ class MainScreen(Screen):
         if (table := self.search_results_table) and table.current_work_item_key:
             self.run_worker(self._open_git_screen(table.current_work_item_key))
 
-    async def _open_git_screen(self, work_item_key: str) -> None:
-        await self.app.push_screen(GitScreen(work_item_key))
-
     async def action_create_work_item(self) -> None:
         """Handles the event to create a new work item."""
         await self.app.push_screen(
@@ -1105,10 +1090,25 @@ class MainScreen(Screen):
             callback=self.create_work_item,
         )
 
-    @on(IssueChildWorkItemsWidget.CreateSubtask)
-    async def _create_work_item_subtask(
-        self, message: IssueChildWorkItemsWidget.CreateSubtask
-    ) -> None:
+    def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
+        """Check if an action may run."""
+
+        if table := self.query_one_optional(IssuesSearchResultsTable):
+            if action == 'create_git_branch' and table and not table.current_work_item_key:
+                return False
+            elif action == 'copy_issue_key' and table and not table.current_work_item_key:
+                return False
+            elif action == 'copy_issue_url' and table and not table.current_work_item_key:
+                return False
+        return True
+
+    # END - Actionable Logic
+
+    async def _open_git_screen(self, work_item_key: str) -> None:
+        await self.app.push_screen(GitScreen(work_item_key))
+
+    @on(SubtasksWidget.CreateSubtask)
+    async def _create_work_item_subtask(self, message: SubtasksWidget.CreateSubtask) -> None:
         await self.app.push_screen(
             AddWorkItemScreen(
                 project_key=message.project_key,
@@ -1141,7 +1141,7 @@ class MainScreen(Screen):
             self.loading_container.display = True
 
             # split data into base fields and dynamic fields (custom fields, components, etc.)
-            # base fields are handled explicitly by the controller
+            # base fields are handled differently by the controller
             base_fields = {
                 'project_key',
                 'parent_key',
@@ -1155,8 +1155,8 @@ class MainScreen(Screen):
                 'status',
             }
             # separate base data from dynamic fields (custom fields, components, etc.)
-            base_data = {k: v for k, v in data.items() if k in base_fields}
-            dynamic_fields = {k: v for k, v in data.items() if k not in base_fields}
+            base_data: dict = {k: v for k, v in data.items() if k in base_fields}
+            dynamic_fields: dict = {k: v for k, v in data.items() if k not in base_fields}
             # request the API to create the work item
             response: APIControllerResponse = await self.api.create_work_item(
                 base_data, **dynamic_fields
@@ -1265,7 +1265,14 @@ class MainScreen(Screen):
             )
             return
 
-        result: JiraIssueSearchResponse = response.result
+        result: JiraIssueSearchResponse | None = response.result
+        if not result or not result.issues:
+            self.issue_info_container.hide_loading()
+            self.notify(
+                'Unable to find the selected work item', title='Not Found', severity='error'
+            )
+            return
+
         work_item: JiraIssue = result.issues[0]
         # track the currently loaded work item
         self.current_loaded_work_item_key = work_item.key
@@ -1331,6 +1338,7 @@ class MainScreen(Screen):
         Returns:
             None
         """
+
         import asyncio
 
         # Get the search results table
@@ -1369,16 +1377,6 @@ class MainScreen(Screen):
 
         # Convert 1-based position to 0-based index
         row_index = position - 1
-
-        # Get the row key at this position
-        row_keys = list(table.rows)
-        row_key = row_keys[row_index]
-
-        # Extract the work item key from the row
-        row_key_value = str(row_key.value)
-        work_item_key = None
-        if '#' in row_key_value:
-            _, work_item_key = row_key_value.split('#')
 
         # Move cursor to this row
         table.move_cursor(row=row_index)
@@ -1467,14 +1465,18 @@ class MainScreen(Screen):
         self._load_work_item(work_item_key)
 
     def _add_item_to_recent_history(
-        self, key: str, item_type: str, status: str, summary: str
+        self,
+        key: str,
+        item_type: str | None = None,
+        status: str | None = None,
+        summary: str | None = None,
     ) -> None:
         self.__recent_history_manager.add_work_item(
             HistoryEntry(
                 key=key,
-                item_type=item_type,
-                status=status,
-                summary=summary,
+                item_type=item_type or '',
+                status=status or '',
+                summary=summary or '',
             )
         )
 

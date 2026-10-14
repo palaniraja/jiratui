@@ -125,7 +125,7 @@ C4Component
         Component(relatedissueswidget, "Related Issues Widget", "Textual Widget")
         Component(issueattachmentswidget, "Issue Attachments Widget", "Textual Widget")
         Component(issueremotelinkswidget, "Issue Remote Links Widget", "Textual Widget")
-        Component(issuechildworkitemswidget, "Issue Child Work Items Widget", "Textual Widget")
+        Component(SubtasksWidget, "Issue Child Work Items Widget", "Textual Widget")
         Component(issue_details_widget, "Issue Details Widget", "Textual Widget")
 
         Rel(main_screen, project_selection_input, "Uses", "")
@@ -134,7 +134,7 @@ C4Component
         Rel(main_screen, jirauserinput, "Uses", "")
         Rel(main_screen, searchresultscontainer, "Uses", "")
         Rel(main_screen, workiteminfocontainer, "Uses", "")
-        Rel(main_screen, issuechildworkitemswidget, "Uses", "")
+        Rel(main_screen, SubtasksWidget, "Uses", "")
         Rel(main_screen, issueremotelinkswidget, "Uses", "")
         Rel(main_screen, issueattachmentswidget, "Uses", "")
         Rel(main_screen, relatedissueswidget, "Uses", "")
@@ -342,7 +342,7 @@ C4Component
             <<jiratui.widgets.remote_links.links>>
         }
 
-        class IssueChildWorkItemsWidget {
+        class SubtasksWidget {
             <<jiratui.widgets.work_item_subtasks>>
         }
 
@@ -392,7 +392,7 @@ C4Component
         MainScreen --> IssueCommentsWidget : contains
         MainScreen --> RelatedIssuesWidget : contains
         MainScreen --> IssueRemoteLinksWidget : contains
-        MainScreen --> IssueChildWorkItemsWidget : contains
+        MainScreen --> SubtasksWidget : contains
         MainScreen --> IssueAttachmentsWidget : contains
         MainScreen --> UsersAutoComplete : mounts
         MainScreen --> APIControllerResponse : uses
@@ -1085,7 +1085,7 @@ C4Component
         }
 
         namespace jiratui.widgets.comments.add {
-            class AddCommentScreen
+            class AddUpdateCommentScreen
         }
 
         namespace textual {
@@ -1093,18 +1093,19 @@ C4Component
             class VerticalScroll
             class Screen
             class TextArea
-            class Static
             class ItemGrid
         }
 
         Collapsible <|-- CommentCollapsible
         VerticalScroll <|-- IssueCommentsWidget
-        Screen <|-- AddCommentScreen
+        Screen <|-- AddUpdateCommentScreen
         IssueCommentsWidget ..> CommentCollapsible: contains
-        AddCommentScreen o-- TextArea
-        AddCommentScreen o-- Static
-        AddCommentScreen o-- ItemGrid
-        IssueCommentsWidget --> AddCommentScreen: opens
+        AddUpdateCommentScreen o-- ADFMarkdownTextAreaWidget
+        AddUpdateCommentScreen o-- PlainTextTextAreaWidget
+        AddUpdateCommentScreen o-- UserMentionOverlay
+        AddUpdateCommentScreen o-- UserMentionAutoComplete
+        AddUpdateCommentScreen o-- ItemGrid
+        IssueCommentsWidget --> AddUpdateCommentScreen: opens
 ```
 ````
 
@@ -1164,8 +1165,8 @@ C4Component
     ---
     classDiagram
         namespace jiratui.widgets.work_item_subtasks.subtasks {
-            class ChildWorkItemCollapsible
-            class IssueChildWorkItemsWidget
+            class SubtaskCollapsible
+            class SubtasksWidget
             class CreateSubtask
         }
 
@@ -1177,11 +1178,11 @@ C4Component
             class WorkItemQuickViewScreen
         }
 
-        Collapsible <|-- ChildWorkItemCollapsible
-        VerticalScroll <|-- IssueChildWorkItemsWidget
-        IssueChildWorkItemsWidget o-- ChildWorkItemCollapsible
-        ChildWorkItemCollapsible --> WorkItemQuickViewScreen: opens
-        IssueChildWorkItemsWidget o-- CreateSubtask
+        Collapsible <|-- SubtaskCollapsible
+        VerticalScroll <|-- SubtasksWidget
+        SubtasksWidget o-- SubtaskCollapsible
+        SubtaskCollapsible --> WorkItemQuickViewScreen: opens
+        SubtasksWidget o-- CreateSubtask
 ```
 ````
 
@@ -1199,7 +1200,7 @@ C4Component
     classDiagram
         namespace related_work_items.add {
             class AddWorkItemRelationshipScreen
-            class LinkedWorkItemInputWidget
+            class LinkedWorkItemKey
             class IssueLinkTypeSelector
         }
 
@@ -1227,13 +1228,13 @@ C4Component
         }
 
         AddWorkItemRelationshipScreen --|> Screen
-        LinkedWorkItemInputWidget --|> Input
+        LinkedWorkItemKey --|> Input
         IssueLinkTypeSelector --|> Select
         RelatedIssuesWidget --|> VerticalScroll
         RelatedIssueCollapsible --|> Collapsible
         RelatedIssueCollapsible --> Text: uses
         RelatedIssueCollapsible --> Link: uses
-        AddWorkItemRelationshipScreen --> LinkedWorkItemInputWidget: uses
+        AddWorkItemRelationshipScreen --> LinkedWorkItemKey: uses
         AddWorkItemRelationshipScreen --> IssueLinkTypeSelector: uses
         RelatedIssueCollapsible --> LinkDeleted: posts
         RelatedIssuesWidget --> RelatedIssueCollapsible: contains
@@ -1445,14 +1446,14 @@ C4Component
         }
 
         namespace widgets.screens.goto {
-            class GotToScreen
+            class GoToScreen
             class GoToItemsTable
         }
 
-        GotToScreen o--> Static
-        GotToScreen o--> VerticalScroll
-        GotToScreen o--> Rule
-        GotToScreen o--> Footer
-        GotToScreen "1" o--> "1..4" GoToItemsTable
+        GoToScreen o--> Static
+        GoToScreen o--> VerticalScroll
+        GoToScreen o--> Rule
+        GoToScreen o--> Footer
+        GoToScreen "1" o--> "1..4" GoToItemsTable
 ```
 ````

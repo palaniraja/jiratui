@@ -1,21 +1,25 @@
 """ADF TextArea Widget - Handles Atlassian Document Format conversion and rendering."""
 
-from dataclasses import dataclass
 import hashlib
 import logging
 
-from textual.binding import Binding
-from textual.message import Message
-from textual.widgets import Markdown, TextArea
+from textual.widgets import Link, Markdown
 
-from jiratui.utils.adf import convert_adf_to_markdown, convert_markdown_to_adf
+from jiratui.utils.adf import (
+    convert_adf_to_markdown,
+    convert_markdown_to_adf,
+    extract_web_links_from_markdown,
+)
+from jiratui.utils.mentions import expand_mention_tokens
 from jiratui.widgets.commons import BaseFieldWidget, BaseUpdateFieldWidget, FieldMode
+from jiratui.widgets.commons.base import TextAreaWithUserMention
 
 logger = logging.getLogger(__name__)
 
 
 class ReadOnlyADFMarkdownTextAreaWidget(Markdown):
-    """Read-only Markdown widget that handles [Atlassian Document Format (ADF)](https://developer.atlassian.com/cloud/jira/platform/apis/document/structure/)
+    """Read-only Markdown widget that handles
+    [Atlassian Document Format (ADF)](https://developer.atlassian.com/cloud/jira/platform/apis/document/structure/)
     conversion.
 
     This widget automatically converts ADF JSON to Markdown and renders it with formatting.
@@ -31,6 +35,8 @@ class ReadOnlyADFMarkdownTextAreaWidget(Markdown):
     - Automatic ADF to Markdown conversion on initialization
     - Rich text rendering (not editable Markdown)
     - Read-only display
+    - This widget provides a method to extract web links found in the text content being displayed. This is useful to
+     help the user navigate the links in the text; Markdown widgets do not support this.
 
     **Usage**:
 
@@ -40,8 +46,12 @@ class ReadOnlyADFMarkdownTextAreaWidget(Markdown):
         jira_field_key='customfield_10745',
         title='HL Solution',
         required=True,
-        original_value={'type': 'doc', 'content': [...]},  # ADF dict
+        original_value={
+            'type': 'doc', 'content': [{'content': [{'text': 'Hello World', 'type': 'text'}], 'type': 'paragraph'}]
+        },  # ADF dict
     )
+    widget.text_content
+    Hello World
     ```
     """
 
@@ -64,8 +74,13 @@ class ReadOnlyADFMarkdownTextAreaWidget(Markdown):
             original_value: the original value from Jira. It expects an ADF dict.
         """
 
+        if original_value is not None:
+            if not isinstance(original_value, dict):
+                raise ValueError('original_value must be a dict with ADF content')
+
+        self.__original_value = original_value
         # the Markdown text that we want to display; convert ADF to Markdown if needed
-        self.__markdown_text = self._convert_to_markdown(original_value)
+        self.__markdown_text = self._convert_to_markdown(self.__original_value)
 
         # initialize Markdown widget with converted text
         super().__init__(markdown=self.__markdown_text, id=field_id)
@@ -83,6 +98,10 @@ class ReadOnlyADFMarkdownTextAreaWidget(Markdown):
 
         # add CSS class for styling
         self.add_class('adf-textarea-readonly')
+
+    @property
+    def original_value(self) -> dict | None:
+        return self.__original_value
 
     @property
     def required(self) -> bool:
@@ -115,10 +134,6 @@ class ReadOnlyADFMarkdownTextAreaWidget(Markdown):
         if value is None:
             return ''
 
-        # if it's already a string, return it
-        if isinstance(value, str):
-            return value if value.strip() else ''
-
         # if it's a dict (ADF format), convert to Markdown
         if isinstance(value, dict):
             try:
@@ -129,26 +144,39 @@ class ReadOnlyADFMarkdownTextAreaWidget(Markdown):
                 logger.warning(f'Failed to convert ADF to markdown: {e}')
                 return str(value)
 
+        # if it's already a string, return it
+        if isinstance(value, str):
+            return value if value.strip() else ''
+
         # fallback for any other type
         return str(value)
 
     @property
     def text_content(self) -> str:
-        """Retrieves the Markdown representation of this ADF value being displayed in this widget."""
+        """Retrieves the Markdown representation of the underlying ADF value being displayed in this widget."""
+
         return self.__markdown_text
 
     @property
     def field_title(self) -> str:
         return self.__title
 
+    def extract_web_links(self) -> list[Link]:
+        if not self.__markdown_text:
+            return []
+        web_links_in_text: list[dict] = extract_web_links_from_markdown(self.__markdown_text)
+        return [
+            Link(text=url.get('title', 'link'), url=url.get('url')) for url in web_links_in_text
+        ]
 
-class ADFMarkdownTextAreaWidget(TextArea, BaseFieldWidget, BaseUpdateFieldWidget):
+
+class ADFMarkdownTextAreaWidget(TextAreaWithUserMention, BaseFieldWidget, BaseUpdateFieldWidget):
     """Unified Markdown-based textarea widget for fields that support ADF and that supports CREATE and UPDATE modes.
 
     **Features**:
 
     - Multi-line text input for fields with textarea custom type.
-    - ADF-to-Markdown and Markdown-toADF conversion.
+    - ADF-to-Markdown and Markdown-to-ADF conversion.
     - Mode-aware behavior (CREATE vs UPDATE)
     - Change tracking for UPDATE mode
     - Required field support
@@ -175,27 +203,31 @@ class ADFMarkdownTextAreaWidget(TextArea, BaseFieldWidget, BaseUpdateFieldWidget
         jira_field_key='customfield_12345',
         field_id='customfield_12345',
         title='Custom Field A',
-        original_value='Original text',
+        original_value={
+            'content': [{'content': [{'text': 'Hello', 'type': 'text'}], 'type': 'paragraph'}],
+            'type': 'doc',
+            'version': 1,
+        },
         field_supports_update=True,
     )
     # Check changes:
     widget.value_has_changed
     # Get value for API updates:
     widget.get_value_for_update()
+    {
+        'content': [{'content': [{'text': 'Hello', 'type': 'text'}], 'type': 'paragraph'}],
+        'type': 'doc',
+        'version': 1,
+    }
     # Get value for API creation operations:
     widget.get_value_for_create()
+    {
+        'content': [{'content': [{'text': 'Hello', 'type': 'text'}], 'type': 'paragraph'}],
+        'type': 'doc',
+        'version': 1,
+    }
     ```
     """
-
-    BINDINGS = [
-        Binding('ctrl+e', 'edit_content', 'Edit', show=True, key_display='^e'),
-    ]
-
-    @dataclass
-    class EditContent(Message):
-        """A message sent when the content of the field is edited."""
-
-        content: str
 
     def __init__(
         self,
@@ -223,7 +255,7 @@ class ADFMarkdownTextAreaWidget(TextArea, BaseFieldWidget, BaseUpdateFieldWidget
         markdown = ''
         if original_value is not None:
             if not isinstance(original_value, dict):
-                raise ValueError('original_value must be a dict')
+                raise ValueError('original_value must be a dict with ADF content')
 
             try:
                 markdown = convert_adf_to_markdown(original_value)
@@ -251,16 +283,12 @@ class ADFMarkdownTextAreaWidget(TextArea, BaseFieldWidget, BaseUpdateFieldWidget
                 original_value=original_value,
                 field_supports_update=field_supports_update,
             )
-        self.add_class('create-work-item-description')
-
-    def action_edit_content(self):
-        self.post_message(self.EditContent(content=self.text))
 
     def get_value_for_update(self) -> dict | None:
         """Returns the value formatted for Jira API updates (UPDATE mode).
 
         Returns:
-            An ADF dict or None if the MD-to-ADF conversion fails.
+            An ADF dict.
         """
 
         if self.mode != FieldMode.UPDATE:
@@ -268,7 +296,7 @@ class ADFMarkdownTextAreaWidget(TextArea, BaseFieldWidget, BaseUpdateFieldWidget
 
         text = self.text.strip() if self.text else ''
         try:
-            return convert_markdown_to_adf(text)
+            return convert_markdown_to_adf(expand_mention_tokens(text))
         except Exception:
             # fallback to a single paragraph
             return {
@@ -277,7 +305,7 @@ class ADFMarkdownTextAreaWidget(TextArea, BaseFieldWidget, BaseUpdateFieldWidget
                         'content': [
                             {
                                 'type': 'text',
-                                'text': text,
+                                'text': expand_mention_tokens(text),
                             }
                         ],
                         'type': 'paragraph',
@@ -291,14 +319,14 @@ class ADFMarkdownTextAreaWidget(TextArea, BaseFieldWidget, BaseUpdateFieldWidget
         """Returns the value formatted for Jira API creation (CREATE mode).
 
         Returns:
-            An ADF dict or None if the MD-to-ADF conversion fails.
+            An ADF dict.
         """
         if self.mode != FieldMode.CREATE:
             raise ValueError('get_value_for_create() only valid in CREATE mode')
 
         text = self.text.strip() if self.text else ''
         try:
-            return convert_markdown_to_adf(text)
+            return convert_markdown_to_adf(expand_mention_tokens(text))
         except Exception:
             # fallback to a single paragraph
             return {
@@ -307,7 +335,7 @@ class ADFMarkdownTextAreaWidget(TextArea, BaseFieldWidget, BaseUpdateFieldWidget
                         'content': [
                             {
                                 'type': 'text',
-                                'text': text,
+                                'text': expand_mention_tokens(text),
                             }
                         ],
                         'type': 'paragraph',

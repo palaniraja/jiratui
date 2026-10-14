@@ -26,10 +26,10 @@ from jiratui.commands.render import (
     ThemesRenderer,
 )
 from jiratui.config import ApplicationConfiguration
+from jiratui.configuration_app import JiraTUIConfigurationApp
 from jiratui.exceptions import CLIException
 from jiratui.files import get_config_file
-
-console = Console()
+from jiratui.models import JiraUserGroup
 
 
 @click.group()
@@ -57,30 +57,60 @@ def users():
     pass
 
 
+@cli.group(help='Use it to manage the configuration file.')
+def configure():
+    pass
+
+
 @cli.command('version', help='Shows the version of the tool.')
 def version():
     from importlib.metadata import version
 
-    console.print(version('jiratui'))
+    Console().print(version('jiratui'))
 
 
 @cli.command(
     'themes', help='List the available built-in themes. Using a theme: jiratui ui --theme <NAME>'
 )
 def themes():
+    console = Console()
     console.print('Available built-in themes\n')
     renderer = ThemesRenderer()
     renderer.render(console, list(BUILTIN_THEMES.keys()))
 
 
+# -- CONFIGURATION --
+
+
 @cli.command('config', help='Shows the location of the configuration file.')
 def config():
+    console = Console()
     if jira_tui_config_file := os.getenv('JIRA_TUI_CONFIG_FILE'):
         conf_file = Path(jira_tui_config_file).resolve()
         console.print(f'Using JIRA_TUI_CONFIG_FILE: {conf_file}')
     else:
         conf_file = get_config_file()
         console.print(f'Using: {conf_file}')
+
+
+@configure.command('create', help='Generates the configuration file.')
+@click.option(
+    '--output-file',
+    '-o',
+    type=str,
+    help='The path to the file where the configuration will be saved.',
+)
+def configure_create(output_file: str | None = None) -> None:
+    """Launches the configuration management tool.
+
+    Args:
+        output_file: the file to save the configuration.
+
+    Returns:
+        None
+    """
+
+    JiraTUIConfigurationApp(output_file=output_file).run()
 
 
 # -- WORK ITEMS --
@@ -118,12 +148,26 @@ def search_issues(
     created_from: datetime | None = None,
     created_until: datetime | None = None,
 ) -> None:
-    """Search work items."""
+    """Searches work items.
+
+    Args:
+        project_key: searches work items in the project/space identified by this (case-sensitive) key.
+        key: searches a single work item identified by this (case-sensitive) key.
+        assignee_account_id: searches work items assigned to the user identified by this id.
+        limit: searches a maximum of this number of work items. Default is 50.
+        created_from: searches work items created from this date (inclusive). Expects YYYY-MM-DD.
+        created_until: searches work items created until this date (inclusive). Expects YYYY-MM-DD.
+
+    Returns:
+        None
+    """
+
     if not project_key and not key:
         raise click.BadParameter(
             'One of --project-key (-p) or --key (-k) must be provided',
         )
 
+    console = Console()
     handler = CommandHandler()
 
     if key:
@@ -138,7 +182,6 @@ def search_issues(
                         'summary',
                         'created',
                         'updated',
-                        'author',
                         'reporter',
                         'issuetype',
                         'assignee',
@@ -183,10 +226,17 @@ def search_issues(
     help='The ID of a field related to the work item whose metadata for editing we want to retrieve.',
 )
 def issue_metadata(work_item_key: str, field_id: str | None = None) -> None:
-    """Retrieves metadata associated to the work item identified by WORK_ITEM_KEY.
+    """Retrieves metadata of the work item.
 
-    WORK_ITEM_KEY is the case-sensitive key that identifies the work item.
+    Args:
+        work_item_key: the case-sensitive key that identifies the work item.
+        field_id: the ID of a field related to the work item whose metadata we want to retrieve.
+
+    Returns:
+        None
     """
+
+    console = Console()
     handler = CommandHandler()
     with console.status('Fetching metadata for the selected work item...'):
         try:
@@ -199,6 +249,7 @@ def issue_metadata(work_item_key: str, field_id: str | None = None) -> None:
 
 
 @issues.command('update')
+@click.argument('work-item-key')
 @click.argument('work-item-key')
 @click.option('--summary', '-s', help='Text to set as the summary (aka. title) of the work item.')
 @click.option(
@@ -217,7 +268,7 @@ def issue_metadata(work_item_key: str, field_id: str | None = None) -> None:
     is_flag=True,
     type=bool,
     default=False,
-    help='Shows metadata for an issue. This is useful for updates.',
+    help='Shows (edit) metadata for an issue. This is useful for updates.',
 )
 @click.option(
     '--status-id',
@@ -239,11 +290,23 @@ def update_issue(
     meta: bool | None = None,
     status_id: int | None = None,
     priority_id: int | None = None,
-):
+) -> None:
     """Updates (some) fields of the work item identified by WORK_ITEM_KEY.
 
-    WORK_ITEM_KEY is the case-sensitive key that identifies the work item we want to update.
+    Args:
+        work_item_key: the case-sensitive key that identifies the work item we want to update.
+        summary: the summary to set up.
+        assignee_account_id: the account ID of the user to whom the work item will be assigned.
+        due_date: the due date of an issue. Expects YYYY-MM-DD.
+        meta: if True then the command shows (edit) metadata for an issue.
+        status_id: the ID of the status to set for the work item.
+        priority_id: the ID of the priority to set for the work item.
+
+    Returns:
+        None
     """
+
+    console = Console()
     handler = CommandHandler()
 
     if meta:
@@ -315,6 +378,151 @@ def update_issue(
                     console.print('Work item not updated.')
 
 
+@issues.command(
+    'clone',
+    help='Clones a work item using basic fields (summary, project, priority, description, type, due date, assignee, reporter and parent)',
+)
+@click.argument('work-item-key')
+@click.option(
+    '--summary',
+    '-s',
+    help='The summary (aka. title) of the new work item. Defaults to: (clone) <source-item-summary>',
+)
+@click.option(
+    '--clone-status',
+    type=bool,
+    default=False,
+    is_flag=True,
+    help='When True the new item will have the same status as the source item. The default is False.',
+)
+def clone_work_item(
+    work_item_key: str,
+    summary: str | None = None,
+    clone_status: bool = False,
+) -> None:
+    """Clones a work item.
+
+    Args:
+        work_item_key: the key of the item we want to clone.
+        summary: the summary (aka. title) of the new work item. Defaults to: "(clone) <source-item-summary>"
+        clone_status: when True the new item will have the same status as the source item. The default is False.
+
+    Returns:
+        None
+    """
+
+    console = Console()
+    handler = CommandHandler()
+    with console.status(f'Cloning work item with key {work_item_key}...'):
+        try:
+            cloned_item_result: dict = asyncio.run(
+                handler.clone_work_item(work_item_key, summary, clone_status)
+            )
+        except CLIException as e:
+            console.print(str(e))
+            renderer = CLIExceptionRenderer()
+            renderer.render(console, e.get_extra_details())
+        except Exception as e:
+            console.print(f'Unable to clone the selected work item. {str(e)}')
+        else:
+            console.print(
+                f'Work item cloned successfully. New item key: {cloned_item_result.get("key")}'
+            )
+            status_cloned = 'status,' if clone_status else ''
+            console.print(
+                f'Cloned fields: summary, project, priority, {status_cloned} description, type, due date, assignee, reporter and parent.'
+            )
+            render = JiraIssueSearchRenderer()
+            render.render(console, cloned_item_result['work_item'])
+
+
+@issues.command('delete')
+@click.argument('work-item-key')
+def delete_work_item(work_item_key: str) -> None:
+    """Deletes a work item.
+
+    Args:
+        work_item_key: the key of the item to delete.
+
+    Returns:
+        None
+    """
+
+    console = Console()
+    handler = CommandHandler()
+    with console.status(f'Deleting work item with key {work_item_key}...'):
+        try:
+            asyncio.run(handler.delete_work_item(work_item_key))
+        except CLIException as e:
+            console.print(str(e))
+            renderer = CLIExceptionRenderer()
+            renderer.render(console, e.get_extra_details())
+        except Exception as e:
+            console.print(f'Unable to delete the selected work item. {str(e)}', style='bold red')
+        else:
+            console.print('Work item deleted successfully.', style='bold green')
+
+
+@issues.command('new')
+@click.option(
+    '--project-key', '-p', type=str, help='A case-sensitive key that identifies a project.'
+)
+@click.option('--summary', '-s', type=str, help='A case-sensitive key that identifies a project.')
+@click.option(
+    '--work_item_type', '-t', type=str, help='A case-sensitive key that identifies a project.'
+)
+@click.option(
+    '--with-status',
+    is_flag=True,
+    default=False,
+    help='Allows you to set the status of the new item.',
+)
+def create_work_item(
+    project_key: str | None = None,
+    summary: str | None = None,
+    work_item_type: str | None = None,
+    with_status: bool = False,
+) -> None:
+    """Creates a new work item.
+
+    Args:
+        project_key: the key of the Jira projetc/space to which the work item belongs. If missing, the application will
+        prompt the user to enter it.
+        summary: a short summary of the work item. If missing, the application will prompt the user to enter it.
+        work_item_type: the type of work item to create. If missing, the application will prompt the user to enter it.
+        with_status: if True then the user will be prompted for the status of the new item.
+
+    Returns:
+        None
+    """
+
+    console = Console()
+    handler = CommandHandler()
+    try:
+        response: dict = asyncio.run(
+            handler.create_work_item(project_key, work_item_type, summary, with_status)
+        )
+    except CLIException as e:
+        console.print(str(e), style='bold red')
+    else:
+        status_transitioned: bool | None = response.get('status_transitioned')
+        if status_transitioned is None:
+            console.print(
+                f'Work item with key {response.get("key", "")} created', style='bold green'
+            )
+        elif status_transitioned:
+            console.print(
+                f'Work item with key {response.get("key", "")} created and transitioned to the selected status',
+                style='bold green',
+            )
+        else:
+            console.print(
+                f'Work item with key {response.get("key", "")} created', style='bold green'
+            )
+            console.print('Failed to change the status', style='bold red')
+        console.print(f'View it with: jiratui issues search -k {response.get("key", "")}')
+
+
 # -- PROJECTS --
 
 
@@ -330,10 +538,13 @@ def update_issue(
 def create_metadata(project_key: str, work_item_type_id: str, save_as: str | None = None) -> None:
     """Retrieves create-metadata for the requested project key and type of work item.
 
-    PROJECT_KEY case-sensitive key that identifies a project in your organization.
-    WORK_ITEM_TYPE_ID the id that identifies a type of work item in the project.
+    Args:
+        project_key: case-sensitive key that identifies a project in your organization.
+        work_item_type_id: the id that identifies a type of work item in the project.
+        save_as: an optional filename to export the JSON result.
     """
 
+    console = Console()
     handler = CommandHandler()
     with console.status(
         'Fetching create-metadata for the selected project and type of work item...'
@@ -360,12 +571,15 @@ def create_metadata(project_key: str, work_item_type_id: str, save_as: str | Non
 @comments.command('add')
 @click.argument('work-item-key')
 @click.argument('message')
-def add_comment(message: str, work_item_key: str):
+def add_comment(message: str, work_item_key: str) -> None:
     """Adds a comment to the work item identified by WORK_ITEM_KEY.
 
-    WORK_ITEM_KEY is the case-sensitive key that identifies the work item.
-    MESSAGE is the message of the comment.
+    Args:
+        work_item_key: is the case-sensitive key that identifies the work item.
+        message: is the message of the comment.
     """
+
+    console = Console()
     handler = CommandHandler()
     with console.status('Trying to add the comment to the issue...'):
         try:
@@ -389,11 +603,16 @@ def add_comment(message: str, work_item_key: str):
     help='The page number we want to retrieve. The max number of items per page is 10',
 )
 @click.option('--comment-id', '-c', default=None, help='The ID of a comment')
-def list_comments(work_item_key: str, page: int = 1, comment_id: str | None = None):
+def list_comments(work_item_key: str, page: int = 1, comment_id: str | None = None) -> None:
     """Lists the comments of the work item identified by WORK_ITEM_KEY.
 
-    WORK_ITEM_KEY is the case-sensitive key that identifies the work item.
+    Args:
+        work_item_key: is the case-sensitive key that identifies the work item.
+        page: is the page number we want to retrieve. The max number of items per page is 10.
+        comment_id: if provided then only the comment with this Id will be retrieved.
     """
+
+    console = Console()
     handler = CommandHandler()
     with console.status('Fetching comments for the issue...'):
         try:
@@ -413,9 +632,12 @@ def list_comments(work_item_key: str, page: int = 1, comment_id: str | None = No
 def show_comment(work_item_key: str, comment_id: str) -> None:
     """Shows the text of a comment of the work item identified by WORK_ITEM_KEY.
 
-    WORK_ITEM_KEY is the case-sensitive key that identifies the work item.
-    COMMENT_ID the id of the comment whose text we want to view.
+    Args:
+        work_item_key: is the case-sensitive key that identifies the work item.
+        comment_id: the id of the comment whose text we want to view.
     """
+
+    console = Console()
     handler = CommandHandler()
     with console.status('Fetching comment...'):
         try:
@@ -432,12 +654,15 @@ def show_comment(work_item_key: str, comment_id: str) -> None:
 @comments.command('delete')
 @click.argument('work-item-key')
 @click.argument('comment-id')
-def delete_comment(work_item_key: str, comment_id: str):
+def delete_comment(work_item_key: str, comment_id: str) -> None:
     """Deletes the comment with id COMMENT_ID of the work item identified by WORK_ITEM_KEY.
 
-    WORK_ITEM_KEY is the case-sensitive key that identifies the work item.
-    COMMENT_ID the id of the comment whose text we want to view.
+    Args:
+        work_item_key: is the case-sensitive key that identifies the work item.
+        comment_id: the id of the comment whose text we want to view.
     """
+
+    console = Console()
     handler = CommandHandler()
     with console.status('Trying to delete the comment...'):
         try:
@@ -456,6 +681,8 @@ def delete_comment(work_item_key: str, comment_id: str):
 @click.argument('shell', type=click.Choice(['bash', 'zsh', 'fish']))
 def completions(shell):
     """Generate shell completion script for the specified shell (bash, zsh, fish)."""
+
+    console = Console()
     env = os.environ.copy()
     env['_JIRATUI_COMPLETE'] = f'{shell}_source'
     try:
@@ -509,8 +736,33 @@ def ui(
     theme: str | None = None,
     search_on_startup: bool = False,
     focus_item_on_startup: int | None = None,
-):
-    """Launches the JiraTUI application."""
+) -> None:
+    """Launches the JiraTUI application.
+
+    Args:
+        project_key: if provided then the application will use this key to set up the project selection dropdown.
+        work_item_key: if provided then the application will use this key to set up the work item filter.
+        assignee_account_id: if provided then the application will use this id to set up the assignee filter.
+        jql_expression_id: if provided the application wil set the JQL search filter with the JQL expression given by
+        this id.
+        theme: if provided then the application will use this theme.
+        search_on_startup: if True then the application will run a search on start-up using the search filters.
+        focus_item_on_startup: if provided then the application will focus on the work item at the specified position
+        in the search results. This requires `search_on_startup`.
+
+    Returns:
+        None
+    """
+
+    console = Console()
+    # check that the config file exists
+    try:
+        check_config_file()
+    except FileNotFoundError as e:
+        console.print(str(e))
+        console.print('You can create a configuration file using: jiratui configure')
+        sys.exit(1)
+
     if theme and theme not in BUILTIN_THEMES:
         console.print('The name of the theme you provided is not supported.')
         console.print('To see the list of supported themes run: jiratui themes')
@@ -525,13 +777,13 @@ def ui(
             console.print('--focus-item-on-startup must be a positive integer (1 or greater).')
             sys.exit(1)
 
+    # get the configuration settings
     try:
         settings = ApplicationConfiguration()  # type: ignore[call-arg] # noqa
-        # Only override config file value if CLI flag is explicitly set to True
-        if search_on_startup:
-            settings.search_on_startup = search_on_startup
     except FileNotFoundError as e:
+        # this should not happen because we check above
         console.print(e)
+        console.print('You can create a configuration file using: jiratui configure')
         sys.exit(1)
     except ValidationError as e:
         console.print('Configuration validation error. Make sure your config file is correct.')
@@ -541,6 +793,11 @@ def ui(
             else:
                 console.print(f'Configuration error: {_e.get("msg")}')
         sys.exit(1)
+    else:
+        # Only override config file value if CLI flag is explicitly set to True
+        if search_on_startup:
+            settings.search_on_startup = search_on_startup
+
     JiraApp(
         settings,
         project_key=project_key,
@@ -552,16 +809,28 @@ def ui(
     ).run()
 
 
+def check_config_file() -> None:
+    if jira_tui_config_file := os.getenv('JIRA_TUI_CONFIG_FILE'):
+        conf_file: Path = Path(jira_tui_config_file).resolve()
+    else:
+        conf_file = get_config_file()
+    if not conf_file.exists():
+        raise FileNotFoundError(f'The configuration file does not exist: {conf_file}')
+
+
 # -- USERS --
 
 
 @users.command('search')
 @click.argument('email_or_name')
-def search_users(email_or_name: str):
+def search_users(email_or_name: str) -> None:
     """Searches users by email or name. This is useful for getting the account ID of users.
 
-    EMAIL_OR_NAME is the email address or name to search users.
+    Args:
+        email_or_name: is the email address or name to search users.
     """
+
+    console = Console()
     handler = CommandHandler()
     with console.status('Searching Jira users...'):
         try:
@@ -606,8 +875,19 @@ def search_users_groups(
     group_id: str | None = None,
     page: int = 1,
 ) -> None:
-    """Searches Jira users groups. Use it to find groups of users by name or ID."""
+    """Searches Jira users groups. Use it to find groups of users by name or ID.
 
+    Args:
+        group_ids:
+        group_names:
+        group_id:
+        page:
+
+    Returns:
+        None
+    """
+
+    console = Console()
     handler = CommandHandler()
     if group_id:
         # fetch the number of users in the group
@@ -625,7 +905,7 @@ def search_users_groups(
     with console.status('Searching Jira user groups...'):
         # find Jira users groups
         try:
-            items = handler.search_user_groups(
+            items: list[JiraUserGroup] = handler.search_user_groups(
                 page=page,
                 group_ids=[gid.strip() for gid in group_ids.split(',')] if group_ids else None,
                 group_names=[gn.strip() for gn in group_names.split(',')] if group_names else None,

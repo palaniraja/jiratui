@@ -23,6 +23,7 @@ from jiratui.models import (
     IssueTransitionState,
     IssueType,
     JiraField,
+    JiraFilter,
     JiraGlobalSettings,
     JiraIssue,
     JiraIssuePickerSuggestion,
@@ -33,11 +34,14 @@ from jiratui.models import (
     JiraUser,
     JiraUserGroup,
     JiraWorklog,
+    JQLAutocompleteSuggestion,
     LinkIssueType,
     PaginatedJiraWorklog,
     Project,
     UpdateWorkItemResponse,
 )
+from jiratui.utils.adf import convert_markdown_to_adf
+from jiratui.utils.mentions import expand_mention_tokens
 from jiratui.utils.test_utilities import load_json_response
 
 
@@ -158,7 +162,7 @@ async def test_search_projects(search_projects_mock: Mock, jira_api_controller: 
     response = await jira_api_controller.search_projects('query1')
     # THEN
     assert response == APIControllerResponse(
-        success=True, result=[Project(id='123', name='a', key='1')], error='some error'
+        success=False, result=[Project(id='123', name='a', key='1')], error='some error'
     )
     search_projects_mock.assert_has_calls(
         [
@@ -206,7 +210,7 @@ async def test_search_projects_all_requests_raise_error(
     # WHEN
     response = await jira_api_controller.search_projects('query1')
     # THEN
-    assert response == APIControllerResponse(success=True, result=[], error='some error 1')
+    assert response == APIControllerResponse(success=False, result=[], error='some error 1')
     search_projects_mock.assert_has_calls(
         [
             call(offset=0, limit=100, query='query1', order_by=None, keys=None),
@@ -263,7 +267,7 @@ async def test_list_active_users_in_group(
     response = await jira_api_controller.list_all_active_users_in_group('1')
     # THEN
     assert response == APIControllerResponse(
-        success=True,
+        success=False,
         result=[JiraUser(account_id='123', email='a@a.com', display_name='john', active=True)],
         error='some error',
     )
@@ -1224,11 +1228,8 @@ def test_build_criteria_for_searching_work_items_with_config_values(
 
 
 @pytest.mark.asyncio
-@patch('jiratui.api_controller.factories.CONFIGURATION')
 @patch.object(JiraAPI, 'get_issue')
-async def test_get_issue(
-    get_issue_mock: Mock, configuration_mock: Mock, jira_api_controller: APIController
-):
+async def test_get_issue(get_issue_mock: Mock, jira_api_controller: APIController):
     # GIVEN
     get_issue_mock.return_value = load_json_response(__file__, 'issue.json')
     # WHEN
@@ -1294,6 +1295,38 @@ async def test_get_issue(
             ),
         )
     ]
+    assert set(response.result.issues[0].get_additional_fields().keys()) == {
+        'aggregateprogress',
+        'aggregatetimeestimate',
+        'aggregatetimeoriginalestimate',
+        'aggregatetimespent',
+        'creator',
+        'fixVersions',
+        'issuerestriction',
+        'lastViewed',
+        'progress',
+        'security',
+        'statusCategory',
+        'statuscategorychangedate',
+        'subtasks',
+        'timeestimate',
+        'timeoriginalestimate',
+        'timespent',
+        'versions',
+        'votes',
+        'watches',
+        'worklog',
+        'workratio',
+    }
+    assert set(response.result.issues[0].get_custom_fields().keys()) == {
+        'customfield_10001',
+        'customfield_10015',
+        'customfield_10016',
+        'customfield_10019',
+        'customfield_10020',
+        'customfield_10021',
+        'customfield_10036',
+    }
     get_issue_mock.assert_has_calls(
         [
             call(issue_id_or_key='10002', fields=None, properties=None),
@@ -1302,11 +1335,8 @@ async def test_get_issue(
 
 
 @pytest.mark.asyncio
-@patch('jiratui.api_controller.factories.CONFIGURATION')
 @patch.object(JiraAPI, 'get_issue')
-async def test_get_issue_with_api_error(
-    get_issue_mock: Mock, configuration_mock: Mock, jira_api_controller: APIController
-):
+async def test_get_issue_with_api_error(get_issue_mock: Mock, jira_api_controller: APIController):
     # GIVEN
     get_issue_mock.side_effect = ValueError('an error')
     # WHEN
@@ -1320,11 +1350,9 @@ async def test_get_issue_with_api_error(
 
 @pytest.mark.asyncio
 @patch.object(WorkItemFactory, 'create_work_item')
-@patch('jiratui.api_controller.factories.CONFIGURATION')
 @patch.object(JiraAPI, 'get_issue')
 async def test_get_issue_with_instance_building_error(
     get_issue_mock: Mock,
-    configuration_mock: Mock,
     create_work_item_mock: Mock,
     jira_api_controller: APIController,
 ):
@@ -1344,10 +1372,9 @@ async def test_get_issue_with_instance_building_error(
 
 
 @pytest.mark.asyncio
-@patch('jiratui.api_controller.factories.CONFIGURATION')
 @patch.object(JiraAPI, 'get_issue')
 async def test_get_issue_with_additional_parameters(
-    get_issue_mock: Mock, configuration_mock: Mock, jira_api_controller: APIController
+    get_issue_mock: Mock, jira_api_controller: APIController
 ):
     # GIVEN
     get_issue_mock.return_value = load_json_response(__file__, 'issue.json')
@@ -1367,11 +1394,8 @@ async def test_get_issue_with_additional_parameters(
 
 
 @pytest.mark.asyncio
-@patch('jiratui.api_controller.factories.CONFIGURATION')
 @patch.object(JiraAPI, 'get_groups_in_bulk')
-async def test_find_groups(
-    get_groups_in_bulk_mock: Mock, configuration_mock: Mock, jira_api_controller: APIController
-):
+async def test_find_groups(get_groups_in_bulk_mock: Mock, jira_api_controller: APIController):
     # GIVEN
     get_groups_in_bulk_mock.return_value = {
         'values': [{'groupId': '5', 'name': 'g1'}, {'groupId': '6', 'name': 'g2'}]
@@ -1392,10 +1416,9 @@ async def test_find_groups(
 
 
 @pytest.mark.asyncio
-@patch('jiratui.api_controller.factories.CONFIGURATION')
 @patch.object(JiraAPI, 'get_groups_in_bulk')
 async def test_find_groups_with_api_error(
-    get_groups_in_bulk_mock: Mock, configuration_mock: Mock, jira_api_controller: APIController
+    get_groups_in_bulk_mock: Mock, jira_api_controller: APIController
 ):
     # GIVEN
     get_groups_in_bulk_mock.side_effect = ValueError('an error')
@@ -1415,10 +1438,9 @@ async def test_find_groups_with_api_error(
 
 
 @pytest.mark.asyncio
-@patch('jiratui.api_controller.factories.CONFIGURATION')
 @patch.object(JiraAPI, 'get_users_in_group')
 async def test_count_users_in_group(
-    get_users_in_group_mock: Mock, configuration_mock: Mock, jira_api_controller: APIController
+    get_users_in_group_mock: Mock, jira_api_controller: APIController
 ):
     # GIVEN
     get_users_in_group_mock.return_value = {'total': '5'}
@@ -1432,10 +1454,9 @@ async def test_count_users_in_group(
 
 
 @pytest.mark.asyncio
-@patch('jiratui.api_controller.factories.CONFIGURATION')
 @patch.object(JiraAPI, 'get_users_in_group')
 async def test_count_users_in_group_with_api_error(
-    get_users_in_group_mock: Mock, configuration_mock: Mock, jira_api_controller: APIController
+    get_users_in_group_mock: Mock, jira_api_controller: APIController
 ):
     # GIVEN
     get_users_in_group_mock.side_effect = ValueError('an error')
@@ -1531,13 +1552,46 @@ async def test_search_issues_with_api_error(
 
 
 @pytest.mark.asyncio
-@patch('jiratui.api_controller.factories.CONFIGURATION')
+@patch.object(APIController, '_build_criteria_for_searching_work_items')
+@patch.object(JiraAPI, 'search_issues')
+async def test_search_issues_with_custom_search_fields(
+    search_issues_mock: Mock,
+    build_criteria_for_searching_work_items_mock: Mock,
+    jira_api_controller: APIController,
+):
+    # GIVEN
+    build_criteria_for_searching_work_items_mock.return_value = {}
+    search_issues_mock.return_value = {'issues': [load_json_response(__file__, 'issue.json')]}
+    # WHEN
+    response = await jira_api_controller.search_issues(fields=['key'])
+    # THEN
+    assert response.success is True
+    assert response.error is None
+    assert isinstance(response.result, JiraIssueSearchResponse)
+    build_criteria_for_searching_work_items_mock.assert_called_once()
+    search_issues_mock.assert_called_once_with(
+        project_key=None,
+        created_from=None,
+        created_until=None,
+        updated_from=None,
+        status=None,
+        assignee=None,
+        issue_type=None,
+        search_in_active_sprint=False,
+        jql_query=None,
+        fields=['key'],
+        next_page_token=None,
+        limit=None,
+        order_by=None,
+    )
+
+
+@pytest.mark.asyncio
 @patch.object(APIController, '_build_criteria_for_searching_work_items')
 @patch.object(JiraAPI, 'search_issues')
 async def test_search_issues(
     search_issues_mock: Mock,
     build_criteria_for_searching_work_items_mock: Mock,
-    configuration_mock: Mock,
     jira_api_controller: APIController,
 ):
     # GIVEN
@@ -1607,7 +1661,21 @@ async def test_search_issues(
         )
     ]
     build_criteria_for_searching_work_items_mock.assert_called_once()
-    search_issues_mock.assert_called_once()
+    search_issues_mock.assert_called_once_with(
+        project_key=None,
+        created_from=None,
+        created_until=None,
+        updated_from=None,
+        status=None,
+        assignee=None,
+        issue_type=None,
+        search_in_active_sprint=False,
+        jql_query=None,
+        fields=['id', 'key', 'status', 'issuetype', 'parent', 'summary'],
+        next_page_token=None,
+        limit=None,
+        order_by=None,
+    )
 
 
 @pytest.mark.asyncio
@@ -1670,13 +1738,11 @@ async def test_search_issues_with_missing_issues(
 
 @pytest.mark.parametrize('page, expected_offset', [(0, 0), (1, 0), (2, 50), (None, 0)])
 @pytest.mark.asyncio
-@patch('jiratui.api_controller.factories.CONFIGURATION')
 @patch.object(APIController, '_build_criteria_for_searching_work_items')
 @patch.object(JiraDataCenterAPI, 'search_issues')
 async def test_search_issues_for_jira_dc(
     search_issues_mock: Mock,
     build_criteria_for_searching_work_items_mock: Mock,
-    configuration_mock: Mock,
     jira_api_controller_for_jira_dc: APIController,
     page,
     expected_offset,
@@ -1722,20 +1788,18 @@ async def test_search_issues_for_jira_dc(
         search_in_active_sprint=False,
         jql_query=None,
         offset=expected_offset,
-        fields=['id', 'key', 'status', 'summary', 'issuetype', 'parent'],
+        fields=['id', 'key', 'status', 'issuetype', 'parent', 'summary'],
         limit=None,
         order_by=None,
     )
 
 
 @pytest.mark.asyncio
-@patch('jiratui.api_controller.factories.CONFIGURATION')
 @patch.object(APIController, '_build_criteria_for_searching_work_items')
 @patch.object(JiraAPI, 'work_items_search_approximate_count')
 async def test_count_issues(
     work_items_search_approximate_count_mock: Mock,
     build_criteria_for_searching_work_items_mock: Mock,
-    configuration_mock: Mock,
     jira_api_controller: APIController,
 ):
     # GIVEN
@@ -1752,13 +1816,11 @@ async def test_count_issues(
 
 
 @pytest.mark.asyncio
-@patch('jiratui.api_controller.factories.CONFIGURATION')
 @patch.object(APIController, '_build_criteria_for_searching_work_items')
 @patch.object(JiraAPI, 'work_items_search_approximate_count')
 async def test_count_issues_with_api_error(
     work_items_search_approximate_count_mock: Mock,
     build_criteria_for_searching_work_items_mock: Mock,
-    configuration_mock: Mock,
     jira_api_controller: APIController,
 ):
     # GIVEN
@@ -1775,13 +1837,11 @@ async def test_count_issues_with_api_error(
 
 
 @pytest.mark.asyncio
-@patch('jiratui.api_controller.factories.CONFIGURATION')
 @patch.object(APIController, '_build_criteria_for_searching_work_items')
 @patch.object(JiraAPI, 'work_items_search_approximate_count')
 async def test_count_issues_with_criteria(
     work_items_search_approximate_count_mock: Mock,
     build_criteria_for_searching_work_items_mock: Mock,
-    configuration_mock: Mock,
     jira_api_controller: APIController,
 ):
     # GIVEN
@@ -2077,6 +2137,46 @@ async def test_global_settings(global_settings_mock: Mock, jira_api_controller: 
 
 
 @pytest.mark.asyncio
+@patch.object(JiraAPI, 'get_favourite_filters')
+async def test_get_favourite_filters(
+    get_favourite_filters_mock: Mock, jira_api_controller: APIController
+):
+    # GIVEN
+    get_favourite_filters_mock.return_value = [
+        {'id': '10000', 'name': 'Not done', 'jql': 'statusCategory != Done'},
+        {'id': 10001, 'name': 'No JQL'},
+        {'name': 'Missing ID'},
+    ]
+    # WHEN
+    response = await jira_api_controller.get_favourite_filters()
+    # THEN
+    assert isinstance(response, APIControllerResponse)
+    assert response.success is True
+    assert response.error is None
+    assert response.result == [
+        JiraFilter(id='10000', name='Not done', jql='statusCategory != Done'),
+        JiraFilter(id='10001', name='No JQL', jql=None),
+    ]
+    get_favourite_filters_mock.assert_called_once_with()
+
+
+@pytest.mark.asyncio
+@patch.object(JiraAPI, 'get_favourite_filters')
+async def test_get_favourite_filters_with_api_error(
+    get_favourite_filters_mock: Mock, jira_api_controller: APIController
+):
+    # GIVEN
+    get_favourite_filters_mock.side_effect = ValueError('some error')
+    # WHEN
+    response = await jira_api_controller.get_favourite_filters()
+    # THEN
+    assert isinstance(response, APIControllerResponse)
+    assert response.success is False
+    assert response.error == 'some error'
+    assert response.result is None
+
+
+@pytest.mark.asyncio
 @patch.object(JiraAPI, 'myself')
 async def test_myself(myself_mock: Mock, jira_api_controller: APIController):
     # GIVEN
@@ -2205,7 +2305,9 @@ async def test_update_issue_with_no_updates(
     assert result == APIControllerResponse(result=UpdateWorkItemResponse(success=True))
 
 
-@pytest.mark.parametrize('field_name', ['summary', 'duedate', 'priority', 'assignee_account_id'])
+@pytest.mark.parametrize(
+    'field_name', ['summary', 'duedate', 'priority', 'assignee_account_id', 'reporter']
+)
 @pytest.mark.asyncio
 async def test_update_issue_with_update_fields_without_meta_operations(
     field_name: str,
@@ -2230,6 +2332,7 @@ async def test_update_issue_with_update_fields_without_meta_operations(
         ('duedate', 'duedate'),
         ('priority', 'priority'),
         ('assignee_account_id', 'assignee'),
+        ('reporter', 'reporter'),
     ],
 )
 @pytest.mark.asyncio
@@ -2266,6 +2369,12 @@ async def test_update_issue_with_update_fields_no_update_allowed(
             'assignee',
             ['assignee_account_id'],
             {'update': {'assignee': [{'set': {'accountId': 'value'}}]}},
+        ),
+        (
+            'reporter',
+            'reporter',
+            ['reporter'],
+            {'update': {'reporter': [{'set': {'accountId': 'value'}}]}},
         ),
         ('parent', 'parent', ['parent'], {'fields': {'parent': {'key': 'value'}}}),
         ('labels', 'labels', ['labels'], {'update': {'labels': [{'set': 'value'}]}}),
@@ -2325,6 +2434,31 @@ async def test_update_issue_assignee_for_non_cloud_api(
     )
     assert result == APIControllerResponse(
         result=UpdateWorkItemResponse(success=True, updated_fields=['assignee_account_id'])
+    )
+
+
+@pytest.mark.asyncio
+@patch.object(JiraAPI, 'update_issue')
+async def test_update_issue_reporter_for_non_cloud_api(
+    update_issue_mock: Mock,
+    work_item: JiraIssue,
+    jira_api_controller: APIController,
+):
+    # GIVEN
+    jira_api_controller.config.cloud = False
+    work_item.edit_meta = {
+        'fields': {'reporter': {'operations': {'set': 'new value'}, 'key': 'reporter'}}
+    }
+    work_item.key = 'WI1'
+    update_issue_mock.return_value = {'fields': {'reporter': 'new value'}}
+    # WHEN
+    result = await jira_api_controller.update_issue(work_item, {'reporter': 'value'})
+    # THEN
+    update_issue_mock.assert_called_once_with(
+        work_item.key, {'update': {'reporter': [{'set': {'name': 'value'}}]}}
+    )
+    assert result == APIControllerResponse(
+        result=UpdateWorkItemResponse(success=True, updated_fields=['reporter'])
     )
 
 
@@ -3521,6 +3655,127 @@ async def test_add_comment_with_api_error(
 
 
 @pytest.mark.asyncio
+@patch.object(APIController, '_adf_support_enabled')
+@patch.object(JiraAPI, 'update_comment')
+async def test_update_comment_with_adf_support_enabled(
+    update_comment_mock: Mock,
+    adf_support_enabled: Mock,
+    comment_response: dict,
+    jira_api_controller: APIController,
+):
+    # GIVEN
+    adf_support_enabled.return_value = True
+    update_comment_mock.return_value = comment_response
+    # WHEN
+    response = await jira_api_controller.update_comment('1', '2', 'Hello World!')
+    # THEN
+    assert isinstance(response, APIControllerResponse)
+    assert response.success is True
+    assert response.error is None
+    assert response.result == IssueComment(
+        id='1',
+        author=JiraUser(
+            account_id='1',
+            display_name='Bart',
+            active=True,
+            email='bart@foo.com',
+        ),
+        created=datetime(2025, 12, 31, 10, 20, 0),
+        updated=datetime(2025, 12, 31, 10, 20, 0),
+        update_author=JiraUser(
+            account_id='2',
+            display_name='Homer',
+            active=True,
+            email='homer@foo.com',
+        ),
+        body={
+            'type': 'doc',
+            'version': 1,
+            'content': [
+                {'type': 'paragraph', 'content': [{'type': 'text', 'text': 'Hello World!'}]}
+            ],
+        },
+    )
+    update_comment_mock.assert_called_once_with(
+        '1',
+        '2',
+        {
+            'type': 'doc',
+            'version': 1,
+            'content': [
+                {'type': 'paragraph', 'content': [{'type': 'text', 'text': 'Hello World!'}]}
+            ],
+        },
+    )
+
+
+@pytest.mark.asyncio
+@patch.object(APIController, '_adf_support_enabled')
+@patch.object(JiraAPI, 'update_comment')
+async def test_update_comment_with_adf_support_disabled(
+    update_comment_mock: Mock,
+    adf_support_enabled: Mock,
+    comment_response: dict,
+    jira_api_controller: APIController,
+):
+    # GIVEN
+    adf_support_enabled.return_value = False
+    update_comment_mock.return_value = comment_response
+    # WHEN
+    response = await jira_api_controller.update_comment('1', '2', 'Hello World!')
+    # THEN
+    assert isinstance(response, APIControllerResponse)
+    assert response.success is True
+    assert response.error is None
+    assert response.result == IssueComment(
+        id='1',
+        author=JiraUser(
+            account_id='1',
+            display_name='Bart',
+            active=True,
+            email='bart@foo.com',
+        ),
+        created=datetime(2025, 12, 31, 10, 20, 0),
+        updated=datetime(2025, 12, 31, 10, 20, 0),
+        update_author=JiraUser(
+            account_id='2',
+            display_name='Homer',
+            active=True,
+            email='homer@foo.com',
+        ),
+        body={
+            'type': 'doc',
+            'version': 1,
+            'content': [
+                {'type': 'paragraph', 'content': [{'type': 'text', 'text': 'Hello World!'}]}
+            ],
+        },
+    )
+    update_comment_mock.assert_called_once_with(
+        '1',
+        '2',
+        'Hello World!',
+    )
+
+
+@pytest.mark.asyncio
+@patch.object(APIController, '_adf_support_enabled')
+@patch.object(JiraAPI, 'update_comment')
+async def test_update_comment_fails(
+    update_comment_mock: Mock, adf_support_enabled: Mock, jira_api_controller: APIController
+):
+    # GIVEN
+    adf_support_enabled.return_value = True
+    update_comment_mock.side_effect = ValueError('some error')
+    # WHEN
+    response = await jira_api_controller.update_comment('1', '2', 'Hello World!')
+    # THEN
+    assert isinstance(response, APIControllerResponse)
+    assert response.success is False
+    assert response.error == 'some error'
+
+
+@pytest.mark.asyncio
 @patch.object(JiraAPI, 'delete_comment')
 async def test_delete_comment(delete_comment_mock: Mock, jira_api_controller: APIController):
     # GIVEN
@@ -4670,6 +4925,34 @@ async def test_create_work_item_with_components_single_id(
     assert fields['components'] == [{'id': '10100'}]
 
 
+@pytest.mark.parametrize(
+    'data, expected_error_message',
+    [
+        (
+            {
+                'summary': 'TEST',
+            },
+            'The project_key field can not be empty',
+        ),
+        (
+            {
+                'project_key': 'P1',
+            },
+            'The issue_type_id field can not be empty',
+        ),
+    ],
+)
+@pytest.mark.asyncio
+async def test_create_work_item_with_missing_project_key_or_issue_type_id(
+    jira_api_controller: APIController,
+    data: dict,
+    expected_error_message: str,
+):
+    # WHEN/THEN
+    with pytest.raises(ValidationError, match=expected_error_message):
+        await jira_api_controller.create_work_item(data)
+
+
 @pytest.mark.asyncio
 @patch.object(JiraAPI, 'create_work_item')
 async def test_create_work_item_with_components_already_formatted(
@@ -5076,6 +5359,7 @@ async def test_get_project_sprints(
                 {'id': 72, 'state': 'future', 'name': 'sprint 2', 'goal': 'sprint 2 goal'},
             ],
         },
+        ServiceInvalidResponseException('error found'),
         {'isLast': False, 'maxResults': 10, 'startAt': 0, 'total': 0, 'values': []},
     ]
     # WHEN
@@ -5121,6 +5405,7 @@ async def test_get_project_sprints_getting_sprints_in_board_raises_exception(
     get_board_sprints_mock: AsyncMock,
     jira_api_controller: APIController,
 ):
+    """Any exception raised by the tasks inside the gather call will be returned."""
     # GIVEN
     get_boards_mock.return_value = {
         'values': [
@@ -5136,4 +5421,152 @@ async def test_get_project_sprints_getting_sprints_in_board_raises_exception(
     get_board_sprints_mock.assert_has_awaits(
         [call(84, state='active,future'), call(92, state='active,future')]
     )
-    assert result == APIControllerResponse(success=False, error='test error')
+    assert result == APIControllerResponse(success=True, result=[])
+
+
+def test_convert_comment_message_to_adf_expands_mention_token(
+    jira_api_controller: APIController,
+):
+    # GIVEN a comment containing a picker-generated mention token
+    message = 'Please review @[Homer Simpson](557058:abc-123)'
+    # WHEN
+    adf = convert_markdown_to_adf(expand_mention_tokens(message))
+    # THEN the token becomes a proper ADF mention node
+    nodes = [
+        node
+        for paragraph in adf['content']
+        for node in paragraph.get('content', [])
+        if node.get('type') == 'mention'
+    ]
+    assert len(nodes) == 1
+    assert nodes[0]['attrs']['id'] == '557058:abc-123'
+    assert nodes[0]['attrs']['text'] == '@Homer Simpson'
+
+
+def test_convert_comment_message_to_adf_without_mentions(
+    jira_api_controller: APIController,
+):
+    # GIVEN a plain comment (an '@' that is not a token stays literal text)
+    adf = convert_markdown_to_adf(expand_mention_tokens('ping user@example.com'))
+    # THEN there are no mention nodes
+    nodes = [
+        node
+        for paragraph in adf['content']
+        for node in paragraph.get('content', [])
+        if node.get('type') == 'mention'
+    ]
+    assert nodes == []
+
+
+@pytest.mark.asyncio
+@patch.object(JiraAPI, 'get_jql_autocomplete_suggestions')
+async def test_get_teams(get_suggestions_mock: Mock, jira_api_controller: APIController):
+    # GIVEN
+    get_suggestions_mock.return_value = {
+        'results': [
+            {'value': 'id-2', 'displayName': 'Zeta &amp; <b>Co</b>'},
+            {'value': 'id-1', 'displayName': 'alpha'},
+            {'value': None, 'displayName': 'ignored'},
+        ]
+    }
+    # WHEN
+    response = await jira_api_controller.get_teams(10001)
+    cached_response = await jira_api_controller.get_teams('10001')
+    # THEN
+    assert response == APIControllerResponse(result=[('alpha', 'id-1'), ('Zeta & Co', 'id-2')])
+    assert cached_response == response
+    get_suggestions_mock.assert_called_once_with('cf[10001]', None, None, None)
+
+
+@pytest.mark.asyncio
+@patch.object(JiraAPI, 'get_jql_autocomplete_suggestions')
+async def test_get_jql_autocomplete_suggestions(
+    get_jql_autocomplete_suggestions_mock: AsyncMock, jira_api_controller: APIController
+):
+    # GIVEN
+    get_jql_autocomplete_suggestions_mock.return_value = {
+        'results': [{'value': '1', 'displayName': 'One'}]
+    }
+    # WHEN
+    response = await jira_api_controller.get_jql_autocomplete_suggestions()
+    # THEN
+    assert response == APIControllerResponse(
+        success=True, result=[JQLAutocompleteSuggestion(value='1', display_name='One')], error=None
+    )
+    get_jql_autocomplete_suggestions_mock.assert_awaited_once_with(None, None, None, None)
+
+
+@pytest.mark.asyncio
+@patch.object(JiraAPI, 'get_jql_autocomplete_suggestions')
+async def test_get_teams_with_error(get_suggestions_mock: Mock, jira_api_controller: APIController):
+    # GIVEN
+    get_suggestions_mock.side_effect = ValueError('testing an error')
+    # WHEN
+    response = await jira_api_controller.get_teams(10001)
+    # THEN
+    assert response.success is False
+    assert response.error == 'testing an error'
+
+
+@pytest.mark.asyncio
+@patch.object(JiraAPI, 'get_jql_autocomplete_suggestions')
+async def test_get_jql_autocomplete_suggestions_with_null_response(
+    get_jql_autocomplete_suggestions_mock: AsyncMock, jira_api_controller: APIController
+):
+    # GIVEN
+    get_jql_autocomplete_suggestions_mock.return_value = None
+    # WHEN
+    response = await jira_api_controller.get_jql_autocomplete_suggestions()
+    # THEN
+    get_jql_autocomplete_suggestions_mock.assert_awaited_once_with(None, None, None, None)
+    assert response == APIControllerResponse(
+        success=False, error='Invalid response from JQL autocomplete suggestions API'
+    )
+
+
+@pytest.mark.asyncio
+@patch.object(JiraAPI, 'get_jql_autocomplete_suggestions')
+async def test_get_jql_autocomplete_suggestions_with_invalid_response(
+    get_jql_autocomplete_suggestions_mock: AsyncMock, jira_api_controller: APIController
+):
+    # GIVEN
+    get_jql_autocomplete_suggestions_mock.return_value = []
+    # WHEN
+    response = await jira_api_controller.get_jql_autocomplete_suggestions()
+    # THEN
+    get_jql_autocomplete_suggestions_mock.assert_awaited_once_with(None, None, None, None)
+    assert response == APIControllerResponse(
+        success=False, error='Invalid response from JQL autocomplete suggestions API'
+    )
+
+
+@pytest.mark.asyncio
+@patch.object(JiraAPI, 'get_jql_autocomplete_suggestions')
+async def test_get_jql_autocomplete_suggestions_with_parameters(
+    get_jql_autocomplete_suggestions_mock: AsyncMock, jira_api_controller: APIController
+):
+    # GIVEN
+    get_jql_autocomplete_suggestions_mock.return_value = {
+        'results': [{'value': '1', 'displayName': 'One'}]
+    }
+    # WHEN
+    response = await jira_api_controller.get_jql_autocomplete_suggestions('1', '2', '3', '4')
+    # THEN
+    assert response == APIControllerResponse(
+        success=True, result=[JQLAutocompleteSuggestion(value='1', display_name='One')], error=None
+    )
+    get_jql_autocomplete_suggestions_mock.assert_awaited_once_with('1', '2', '3', '4')
+
+
+@pytest.mark.asyncio
+@patch.object(JiraAPI, 'get_jql_autocomplete_suggestions')
+async def test_get_jql_autocomplete_suggestions_with_api_error_response(
+    get_jql_autocomplete_suggestions_mock: AsyncMock, jira_api_controller: APIController
+):
+    # GIVEN
+    get_jql_autocomplete_suggestions_mock.side_effect = ValueError('some error')
+    # WHEN
+    response = await jira_api_controller.get_jql_autocomplete_suggestions()
+    # THEN
+    assert response == APIControllerResponse(success=False, error='some error')
+    get_jql_autocomplete_suggestions_mock.assert_awaited_once_with(None, None, None, None)

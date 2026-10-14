@@ -447,6 +447,14 @@ The following are the main components used by the application to support this us
 ```
 ````
 
+## Manage Subtasks
+
+(use-case-delete-subtask)=
+### Delete Subtask
+
+The following sequence diagram depicts the interaction of the user with the application and the series of steps that
+the application takes to delete a subtasks from the Subtasks tab.
+
 ## Manage Comments
 
 (use-case-add-comment)=
@@ -490,6 +498,34 @@ the application takes to add a new comment to an existing work item.
 
         User->>CommentModal: Presses 'Escape' to close modal
         CommentModal-->>CommentUI: Close and return to Comments tab
+```
+````
+
+(use-case-update-comment)=
+### Update Comment
+
+The following sequence diagram depicts the interaction of the user with the application and the series of steps that
+the application takes to update a comment from an existing work item.
+
+````{toggle}
+```{mermaid}
+    ---
+    config:
+        theme: "default"
+    ---
+    sequenceDiagram
+        actor User as User
+        participant CommentUI as CommentsTab Widget
+        participant CommentDisplay as CommentDisplay Widget
+        participant ConfirmModal
+        participant CommentHandler
+        participant JiraAPI
+        participant Storage as Comment Cache
+
+        User->>CommentUI: Navigate to specific comment
+        CommentUI->>CommentDisplay: Highlight selected comment
+        CommentDisplay-->>User: Display comment with 'e' key hint
+        User->>CommentDisplay: Presses 'e' key to update
 ```
 ````
 
@@ -1005,7 +1041,7 @@ the application takes to add a new task related to an existing work item.
         participant RelatedIssuesWidget
         participant AddWorkItemRelationshipScreen
         participant IssueLinkTypeSelector
-        participant LinkedWorkItemInputWidget
+        participant LinkedWorkItemKey
         participant APIController
         participant JiraAPI as Jira API
         participant RelatedIssueCollapsible as RelatedIssueCollapsible
@@ -1016,7 +1052,7 @@ the application takes to add a new task related to an existing work item.
         RelatedIssuesWidget->>AddWorkItemRelationshipScreen: Create & push screen<br/>with issue_key
         activate AddWorkItemRelationshipScreen
 
-        AddWorkItemRelationshipScreen->>AddWorkItemRelationshipScreen: Compose UI<br/>(IssueLinkTypeSelector, LinkedWorkItemInputWidget, buttons)
+        AddWorkItemRelationshipScreen->>AddWorkItemRelationshipScreen: Compose UI<br/>(IssueLinkTypeSelector, LinkedWorkItemKey, buttons)
 
         Note over AddWorkItemRelationshipScreen: on_mount triggered
         AddWorkItemRelationshipScreen->>AddWorkItemRelationshipScreen: run_worker(fetch_issue_link_types)
@@ -1041,12 +1077,12 @@ the application takes to add a new task related to an existing work item.
         AddWorkItemRelationshipScreen->>AddWorkItemRelationshipScreen: Enable save_button if<br/>both fields valid
         deactivate IssueLinkTypeSelector
 
-        User->>LinkedWorkItemInputWidget: Enter work item key<br/>(e.g., "ABC-1234")
-        activate LinkedWorkItemInputWidget
-        LinkedWorkItemInputWidget->>AddWorkItemRelationshipScreen: on_input.Changed event
+        User->>LinkedWorkItemKey: Enter work item key<br/>(e.g., "ABC-1234")
+        activate LinkedWorkItemKey
+        LinkedWorkItemKey->>AddWorkItemRelationshipScreen: on_input.Changed event
         AddWorkItemRelationshipScreen->>AddWorkItemRelationshipScreen: validate_change()
         AddWorkItemRelationshipScreen->>AddWorkItemRelationshipScreen: Enable save_button if<br/>both fields valid
-        deactivate LinkedWorkItemInputWidget
+        deactivate LinkedWorkItemKey
 
         User->>AddWorkItemRelationshipScreen: Click 'Save' button
         AddWorkItemRelationshipScreen->>AddWorkItemRelationshipScreen: handle_save()

@@ -23,6 +23,7 @@ def app_with_unrecognized_config_theme() -> JiraApp:
         jira_api_token=SecretStr('bar'),
         jira_api_version=3,
         use_bearer_authentication=False,
+        use_cert_authentication=False,
         cloud=True,
         ignore_users_without_email=True,
         default_project_key_or_id=None,
@@ -43,6 +44,7 @@ def app_with_unrecognized_config_theme() -> JiraApp:
         view_work_item_after_creation=False,
         enable_recent_history=False,
         enable_goto=False,
+        search_results_columns=None,
     )
     app = JiraApp(config_mock)
     app.api = APIController(config_mock)
@@ -59,6 +61,7 @@ def app_with_input_and_config_theme() -> JiraApp:
         jira_api_token=SecretStr('bar'),
         jira_api_version=3,
         use_bearer_authentication=False,
+        use_cert_authentication=False,
         cloud=True,
         ignore_users_without_email=True,
         default_project_key_or_id=None,
@@ -79,6 +82,7 @@ def app_with_input_and_config_theme() -> JiraApp:
         view_work_item_after_creation=False,
         enable_recent_history=False,
         enable_goto=False,
+        search_results_columns=None,
     )
     app = JiraApp(config_mock, user_theme='monokai')
     app.api = APIController(config_mock)
@@ -95,6 +99,7 @@ def app_with_input_theme() -> JiraApp:
         jira_api_token=SecretStr('bar'),
         jira_api_version=3,
         use_bearer_authentication=False,
+        use_cert_authentication=False,
         cloud=True,
         ignore_users_without_email=True,
         default_project_key_or_id=None,
@@ -115,6 +120,7 @@ def app_with_input_theme() -> JiraApp:
         view_work_item_after_creation=False,
         enable_recent_history=False,
         enable_goto=False,
+        search_results_columns=None,
     )
     app = JiraApp(config_mock, user_theme='monokai')
     app.api = APIController(config_mock)
@@ -131,6 +137,7 @@ def app_without_config_theme() -> JiraApp:
         jira_api_token=SecretStr('bar'),
         jira_api_version=3,
         use_bearer_authentication=False,
+        use_cert_authentication=False,
         cloud=True,
         ignore_users_without_email=True,
         default_project_key_or_id=None,
@@ -151,6 +158,7 @@ def app_without_config_theme() -> JiraApp:
         view_work_item_after_creation=False,
         enable_recent_history=False,
         enable_goto=False,
+        search_results_columns=None,
     )
     app = JiraApp(config_mock)
     app.api = APIController(config_mock)
@@ -167,6 +175,7 @@ def app() -> JiraApp:
         jira_api_token=SecretStr('bar'),
         jira_api_version=3,
         use_bearer_authentication=False,
+        use_cert_authentication=False,
         cloud=True,
         ignore_users_without_email=True,
         default_project_key_or_id=None,
@@ -187,6 +196,7 @@ def app() -> JiraApp:
         view_work_item_after_creation=False,
         enable_recent_history=False,
         enable_goto=False,
+        search_results_columns=None,
     )
     app = JiraApp(config_mock)
     app.api = APIController(config_mock)
@@ -362,7 +372,7 @@ async def test_close_server_info_screen(
         assert isinstance(app.screen, MainScreen)
 
 
-@patch.object(ConfigFileScreen, '_get_data')
+@patch.object(ConfigFileScreen, '_get_config_data')
 @patch('jiratui.widgets.screen.MainScreen.fetch_statuses')
 @patch('jiratui.widgets.screen.MainScreen.fetch_issue_types')
 @patch('jiratui.widgets.screen.MainScreen.fetch_projects')
@@ -384,7 +394,7 @@ async def test_open_config_screen(
         assert isinstance(app.screen, ConfigFileScreen)
 
 
-@patch.object(ConfigFileScreen, '_get_data')
+@patch.object(ConfigFileScreen, '_get_config_data')
 @patch('jiratui.widgets.screen.MainScreen.fetch_statuses')
 @patch('jiratui.widgets.screen.MainScreen.fetch_issue_types')
 @patch('jiratui.widgets.screen.MainScreen.fetch_projects')
@@ -558,6 +568,7 @@ def config_dict() -> dict:
         'cloud': True,
         'ssl': None,
         'use_bearer_authentication': False,
+        'use_cert_authentication': False,
         'ignore_users_without_email': True,
         'default_project_key_or_id': None,
         'active_sprint_on_startup': False,

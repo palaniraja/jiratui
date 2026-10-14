@@ -9,12 +9,176 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Use autocomplete to search for work items when creating a link between 2 items. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/383
+
+### Bug Fixes
+
+- When updating a work item, the `SelectWidget` instances created dynamically do not show the currently selected
+option; when the option is not `NULL`. To solve the app will set the options and set the currently selected value AFTER
+the widget is mounted. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/384
+
+## [1.17.0] 2026-10-10
+
+### Added
+
+- Add support for creating and updating the (Atlassian) Team custom field in Jira Cloud. By [@dvaske](https://github.com/dvaske) in https://github.com/whyisdifficult/jiratui/pull/376
+- Add configuration option `search_results_columns` to allow users to define some of the columns to display in the
+search results table. The default value is `None`. In this case the columns displayed are: `Key`, `Parent`, `Summary`,
+`Type`, `Status` and `Summary`. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/374
+- Add the setting `show_favourite_filters_in_jql_editor`. When enabled, the JQL Expression Editor lists the filters that
+the user has favourite (starred) in Jira in its dropdown, next to the expressions in `pre_defined_jql_expressions`. By [@cullenstone1](https://github.com/cullenstone1) in https://github.com/whyisdifficult/jiratui/pull/375
+
+### Minor Improvements
+
+- Bump `gitpython` to `v3.1.62`. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/374
+- Bump `virtualenv` to `v21.14.5`. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/374
+- Bump `urllib3` to `v2.8.0`. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/374
+- Bump `multidict` to `v6.9.1`. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/379
+- Use `self.app.config.*` in `jiratui.widgets.screens.jql.py`. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/380
+- Update in-app help with instructions for using `show_favourite_filters_in_jql_editor`. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/381
+
+## [1.16.0] 2026-10-01
+
+### Added
+
+- Add support for mentioning users when editing text content. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/364
+- Add support for updating comments. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/367
+- Add support for new custom field type. By [@cullenstone1](https://github.com/cullenstone1) in https://github.com/whyisdifficult/jiratui/pull/366
+
+### Minor Improvements
+
+- Refactor UI of the screen that displays the application settings. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/365
+
+### Bug Fixes
+
+- Fix Jira Server sprint strings in work item details. By [@jesko2004](https://github.com/jesko2004) in https://github.com/whyisdifficult/jiratui/pull/361
+- Do not display empty configuration settings in the config screen. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/369
+
+## [1.15.0] 2026-09-21
+
+### Added
+
+- Add support for mentioning users in comments. Typing `@` (or pressing `ctrl+@`) while writing a comment on
+Jira Cloud (API v3) opens a user search; selecting a user inserts an `@[Name](accountId)` token that is
+submitted as an ADF `mention` node. Resolves [#125](https://github.com/whyisdifficult/jiratui/issues/125). By [@mrsnakeoil](https://github.com/mrsnakeoil)
+- Add support for mentioning users when creating new work items. Typing `@` (or pressing `ctrl+@`) while writing text
+in a textarea-based field on Jira Cloud (API v3) opens a user search; selecting a user inserts an `@[Name](accountId)`
+token that is submitted as an ADF `mention` node. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/353
+- Add a new keybind to focus the status dropdown when editing work item details. Using the legacy keybinding pressing
+`z` will focus the status dropdown. Using the standard keybinding pressing `alt+z` will focus the status dropdown. By
+[@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/353
+
+### Minor Improvements
+
+- Bump `anyio` to `v4.15.1`. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/353
+- Bump `textual` to `v8.2.8`. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/353
+- Bump `click` to `v8.5.0`. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/353
+- Bump `python-json-logger` to `v4.2.0`. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/353
+- Show/Hide details form and use a striped background. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/358
+- Show/Hide info tab widgets and use a striped background. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/358
+- Add tests for actions and bindings. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/359
+
+### Bug Fixes
+
+- Remove `Actionable` behaviour from `ADFMarkdownTextAreaWidget` and `PlainTextTextAreaWidget`. This was causing issues
+with some key presses when writing text into the textarea. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/353
+
+## [1.14.0] 2026-09-13
+
+### Added
+
+- Extract and display web links found in Markdown context. If links are found in the content then a collapsible section
+will appear in the Info tab's text panes (description, environment, etc.) so the use can open the desired
+links. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/347
+
+### Minor Improvements
+
+- Add tests for extracting urls from Markdown content and make sure to extract unique URLs only. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/351
+- Bump `gitpython` to version `3.1.59`; in https://github.com/whyisdifficult/jiratui/pull/348
+
+## [1.13.1] 2026-08-28
+
+### Added
+
+- Add support for new keybindings to focus the next and the previous tab. Using the standard style users can press
+`h, left` to focus the previous tab and `l, right` to focus the next. Using the legacy style users can press
+`left` to focus the previous tab and `right` to focus the next. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/341
+
+### Bug Fixes
+
+- Fix bug that prevent users from creating new work items. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/341
+
+## [1.13.0] 2026-08-24
+
+### Added
+
+- Support for keybindings styles. The app now supports a `legacy` style (default) or a `standard` style. This can be
+configured in the config file via the variable `key_bindings_style`. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/327
+- Support autocomplete for selecting parent key in the details tab. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/329
+- Add a new CLI command `configure create` to generate a configuration file with the minimum required settings for a first launch. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/331
+- Fix parent-key autocomplete to skip child work item when updating work item details. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/330
+- Add ability to delete subtasks. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/335
+- Add ability view details using the quick-view screen for items in the search results table. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/336
+- Add a new CLI command `jiratui issues new` to create work items. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/337
+
+### Bug Fixes
+
+- `APIController.search_projects()` and `APIController.list_all_active_users_in_group()` returned `success=True` when
+a request raised an exception, so callers could not tell a failure apart from an empty result. The main screen relies
+on `success` to notify the user, which meant that a failure to fetch the projects, e.g. a TLS error, left the projects
+dropdown silently empty. By [@devHaitham481](https://github.com/devHaitham481) in https://github.com/whyisdifficult/jiratui/pull/328
+- Fix logic that updates a work item to allow updating the reporter. By [@DriesOlbrechts](https://github.com/DriesOlbrechts) in https://github.com/whyisdifficult/jiratui/pull/322
+- Fix bug in pagination logic within the search results table. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/327
+
+### Minor Improvements
+
+- Bump `gitpython` to version `3.1.58`; in https://github.com/whyisdifficult/jiratui/pull/325
+- Bump `aiohttp` to version `3.14.3`; in https://github.com/whyisdifficult/jiratui/pull/325
+- Introduce and use a `SupportedActions` `Enum` class for all available actions. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/333
+- Show keybindings in the main screen's widgets based on the selected keybinding style. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/334
+- Use `^f` to select files in the configuration app. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/339
+- Autocomplete the user's Jira account Id based on the test results. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/339
+
+## [1.12.0] 2026-08-01
+
+### Added
+
+- Add a new CLI command `jiratui issues clone` to clone a work item. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/
+- Add a new CLI command `jiratui issues delete` to delete a work item. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/
+- Add new configuration option `use_cert_authentication`, to load client certs into SSLContext. By [wbh1](https://github.com/wbh1) in https://github.com/whyisdifficult/jiratui/pull/157
+
+## [1.11.2] 2026-07-25
+
+### Bug Fixes
+
+- Update the logic that parses custom fields' `allowedValues` to accept new format. By [Sanjays2402](https://github.com/Sanjays2402) in https://github.com/whyisdifficult/jiratui/pull/312
+
+### Minor Improvements
+
+- Bump `gitpython` to version `3.1.54`; in https://github.com/whyisdifficult/jiratui/pull/309
+
+## [1.11.1] 2026-07-24
+
+### Bug Fixes
+
+- Fixes bug in the logic that fetches the sprints of a project. When one of the project's boards does nto support
+sprints the API fails to retrieve the sprints of the board and this brakes the entire logic. The solution is to let
+`asyncio.gather()` to return the exceptions. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/308
+
+## [1.11.0] 2026-07-24
+
+### Added
+
 - Add a new widget `SprintSelectionWidget` that will allow users to select a sprint when creating new work items.
 This feature uses the Jira Software Cloud REST API. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/293
 - Implement a client for the Jira Software Cloud REST API. The application can use this API to retrieve the sprints of a
 project. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/293
 - Add config variable `enable_logging` to enable/disable logging. The default is `False`. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/294
 - Add support for specifying the status of a work item being created. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/295
+- Add support for updating the sprint of a work item. This is only supported when the JiraTUI connects to the Jira Cloud
+Platform. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/298
+- Deprecate the config variable `custom_field_id_sprint` because the sprint field is now handled automatically as a
+custom field. See https://github.com/whyisdifficult/jiratui/pull/298. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/300
 
 ### Bug Fixes
 
@@ -23,10 +187,24 @@ project. By [@whyisdifficult](https://github.com/whyisdifficult) in https://gith
 sprint ID must be passed to the API as `int` instead of `str`. The widget `SprintWidget` now returns its value as
 an `int`. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/293
 - Fixes the `ApplicationSession` class to work with async workers and contexts. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/293
+- Make sure that if the current sprint of an item is "CLOSED" then it appears on the list of sprints available for
+selection when editing the work item. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/300
+- By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/300
+- Use correct URL when viewing attachments using Jira Server. By [@samuelfirst](https://github.com/samuelfirst) in https://github.com/whyisdifficult/jiratui/pull/302
 
 ### Minor Improvements
 
 - Bump `marklas` to version `0.8.6`. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/293
+- Bump `pillow` to version `12.3.0`. https://github.com/whyisdifficult/jiratui/pull/301
+- Bump `gitpython` to version `12.3.0`. https://github.com/whyisdifficult/jiratui/pull/301
+- Bump `setuptools` to version `83.0.0`. https://github.com/whyisdifficult/jiratui/pull/305
+- Unify the handling of `SprintSelectionWidget` and `IssueSprintField` as additional fields when viewing/editing the details of a work item. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/299
+- Refactor `JiraIssue` and remove the `sprint` attribute to treat it as a custom field. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/299
+- Improve the way we show the summary of work items in the CLI. By [@samuelfirst](https://github.com/samuelfirst) in https://github.com/whyisdifficult/jiratui/pull/297
+
+### Documentation
+
+- Add documentation related to required permissions. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/304
 
 ## [1.10.1] 2026-07-03
 

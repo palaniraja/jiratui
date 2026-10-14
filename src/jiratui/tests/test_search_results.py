@@ -9,9 +9,10 @@ from jiratui.app import JiraApp
 from jiratui.config import ApplicationConfiguration
 from jiratui.models import JiraIssue, JiraIssueSearchResponse, WorkItemsSearchOrderBy
 from jiratui.widgets.screen import MainScreen, WorkItemSearchResult
-from jiratui.widgets.screens.goto import GotToScreen
+from jiratui.widgets.screens.goto import GoToScreen
+from jiratui.widgets.screens.work_item_quick_view import WorkItemQuickViewScreen
 from jiratui.widgets.search import (
-    ConfirmDeleteItemScreen,
+    ConfirmationScreen,
     IssuesSearchResultsTable,
     SearchResultsContainer,
 )
@@ -26,6 +27,7 @@ def app() -> JiraApp:
         jira_api_token=SecretStr('bar'),
         jira_api_version=3,
         use_bearer_authentication=False,
+        use_cert_authentication=False,
         cloud=True,
         ignore_users_without_email=True,
         default_project_key_or_id=None,
@@ -46,111 +48,12 @@ def app() -> JiraApp:
         show_keybinding_hints=False,
         enable_recent_history=False,
         enable_goto=False,
+        search_results_columns=None,
     )
     app = JiraApp(config_mock)
     app.api = APIController(config_mock)
     app._setup_logging = MagicMock()  # type:ignore[method-assign]
     return app
-
-
-@patch('jiratui.widgets.screen.MainScreen.search_issues')
-@patch('jiratui.widgets.screen.MainScreen.fetch_statuses')
-@patch('jiratui.widgets.screen.MainScreen.fetch_issue_types')
-@patch('jiratui.widgets.screen.MainScreen.fetch_projects')
-@pytest.mark.asyncio
-async def test_click_next_page_search_results(
-    search_projects_mock: AsyncMock,
-    fetch_issue_types_mock: AsyncMock,
-    fetch_statuses_mock: AsyncMock,
-    search_issues_mock: AsyncMock,
-    app,
-):
-    async with app.run_test() as pilot:
-        # GIVEN
-        main_screen = cast('MainScreen', app.screen)  # type:ignore[name-defined] # noqa: F821
-        main_screen.search_results_table.page = 1
-        main_screen.search_results_table.token_by_page = {2: 'token_a'}
-        main_screen.search_results_table.focus()
-        # WHEN
-        await pilot.press('alt+right')
-        # THEN
-        assert main_screen.search_results_table.page == 2
-        search_issues_mock.assert_called_once_with('token_a', page=2)
-
-
-@patch('jiratui.widgets.screen.MainScreen.search_issues')
-@patch('jiratui.widgets.screen.MainScreen.fetch_statuses')
-@patch('jiratui.widgets.screen.MainScreen.fetch_issue_types')
-@patch('jiratui.widgets.screen.MainScreen.fetch_projects')
-@pytest.mark.asyncio
-async def test_click_next_page_search_results_with_missing_token(
-    search_projects_mock: AsyncMock,
-    fetch_issue_types_mock: AsyncMock,
-    fetch_statuses_mock: AsyncMock,
-    search_issues_mock: AsyncMock,
-    app,
-):
-    async with app.run_test() as pilot:
-        # GIVEN
-        main_screen = cast('MainScreen', app.screen)  # type:ignore[name-defined] # noqa: F821
-        main_screen.search_results_table.page = 0
-        main_screen.search_results_table.token_by_page = {2: 'token_a'}
-        main_screen.search_results_table.focus()
-        # WHEN
-        await pilot.press('alt+right')
-        # THEN
-        search_issues_mock.assert_not_called()
-        assert main_screen.search_results_table.page == 0
-
-
-@patch('jiratui.widgets.screen.MainScreen.search_issues')
-@patch('jiratui.widgets.screen.MainScreen.fetch_statuses')
-@patch('jiratui.widgets.screen.MainScreen.fetch_issue_types')
-@patch('jiratui.widgets.screen.MainScreen.fetch_projects')
-@pytest.mark.asyncio
-async def test_click_previous_page_search_results(
-    search_projects_mock: AsyncMock,
-    fetch_issue_types_mock: AsyncMock,
-    fetch_statuses_mock: AsyncMock,
-    search_issues_mock: AsyncMock,
-    app,
-):
-    async with app.run_test() as pilot:
-        # GIVEN
-        main_screen = cast('MainScreen', app.screen)  # type:ignore[name-defined] # noqa: F821
-        main_screen.search_results_table.page = 2
-        main_screen.search_results_table.token_by_page = {1: 'token_a'}
-        main_screen.search_results_table.focus()
-        # WHEN
-        await pilot.press('alt+left')
-        # THEN
-        search_issues_mock.assert_called_once_with('token_a', page=1)
-        assert main_screen.search_results_table.page == 1
-
-
-@patch('jiratui.widgets.screen.MainScreen.search_issues')
-@patch('jiratui.widgets.screen.MainScreen.fetch_statuses')
-@patch('jiratui.widgets.screen.MainScreen.fetch_issue_types')
-@patch('jiratui.widgets.screen.MainScreen.fetch_projects')
-@pytest.mark.asyncio
-async def test_click_previous_page_search_results_with_missing_token(
-    search_projects_mock: AsyncMock,
-    fetch_issue_types_mock: AsyncMock,
-    fetch_statuses_mock: AsyncMock,
-    search_issues_mock: AsyncMock,
-    app,
-):
-    async with app.run_test() as pilot:
-        # GIVEN
-        main_screen = cast('MainScreen', app.screen)  # type:ignore[name-defined] # noqa: F821
-        main_screen.search_results_table.page = 1
-        main_screen.search_results_table.token_by_page = {2: 'token_a'}
-        main_screen.search_results_table.focus()
-        # WHEN
-        await pilot.press('alt+left')
-        # THEN
-        search_issues_mock.assert_not_called()
-        assert main_screen.search_results_table.page == 1
 
 
 @patch('jiratui.widgets.screen.MainScreen.search_issues')
@@ -199,6 +102,116 @@ async def test_click_filter_datatable_filtering_key_feature_disabled(
         # THEN
         assert main_screen.search_results_filter_input.display is False
         assert main_screen.search_results_table.page == 1
+
+
+@patch('jiratui.widgets.screen.MainScreen.search_issues')
+@patch('jiratui.widgets.screen.MainScreen.fetch_statuses')
+@patch('jiratui.widgets.screen.MainScreen.fetch_issue_types')
+@patch('jiratui.widgets.screen.MainScreen.fetch_projects')
+@pytest.mark.asyncio
+async def test_search_results_table_with_user_defined_column(
+    search_projects_mock: AsyncMock,
+    fetch_issue_types_mock: AsyncMock,
+    fetch_statuses_mock: AsyncMock,
+    search_issues_mock: AsyncMock,
+    jira_issues,
+    app,
+):
+    # GIVEN
+    app.config.search_results_columns = [
+        'assignee',
+        'reporter',
+        'status',
+        'issuetype',
+        'parent',
+        'summary',
+    ]
+    app.config.search_results_truncate_work_item_summary = 0
+    app.config.search_results_style_work_item_status = False
+    app.config.search_results_style_work_item_type = False
+    async with app.run_test():
+        main_screen = cast('MainScreen', app.screen)  # type:ignore[name-defined] # noqa: F821
+        # WHEN
+        main_screen.search_results_table.search_results = JiraIssueSearchResponse(
+            issues=jira_issues
+        )
+        # THEN
+        assert [str(c.label) for c in main_screen.search_results_table.columns.values()] == [
+            '#',
+            'Assignee',
+            'Key',
+            'Parent',
+            'Reporter',
+            'Status',
+            'Summary',
+            'Type',
+        ]
+
+
+@patch('jiratui.widgets.screen.MainScreen.search_issues')
+@patch('jiratui.widgets.screen.MainScreen.fetch_statuses')
+@patch('jiratui.widgets.screen.MainScreen.fetch_issue_types')
+@patch('jiratui.widgets.screen.MainScreen.fetch_projects')
+@pytest.mark.asyncio
+async def test_search_results_table_without_user_defined_column(
+    search_projects_mock: AsyncMock,
+    fetch_issue_types_mock: AsyncMock,
+    fetch_statuses_mock: AsyncMock,
+    search_issues_mock: AsyncMock,
+    jira_issues,
+    app,
+):
+    # GIVEN
+    app.config.search_results_columns = None
+    app.config.search_results_truncate_work_item_summary = 0
+    app.config.search_results_style_work_item_status = False
+    app.config.search_results_style_work_item_type = False
+    async with app.run_test():
+        main_screen = cast('MainScreen', app.screen)  # type:ignore[name-defined] # noqa: F821
+        # WHEN
+        main_screen.search_results_table.search_results = JiraIssueSearchResponse(
+            issues=jira_issues
+        )
+        # THEN
+        assert [str(c.label) for c in main_screen.search_results_table.columns.values()] == [
+            '#',
+            'Key',
+            'Parent',
+            'Status',
+            'Summary',
+            'Type',
+        ]
+
+
+@patch('jiratui.widgets.screen.MainScreen.search_issues')
+@patch('jiratui.widgets.screen.MainScreen.fetch_statuses')
+@patch('jiratui.widgets.screen.MainScreen.fetch_issue_types')
+@patch('jiratui.widgets.screen.MainScreen.fetch_projects')
+@pytest.mark.asyncio
+async def test_search_results_table_with_unsupported_user_defined_column(
+    search_projects_mock: AsyncMock,
+    fetch_issue_types_mock: AsyncMock,
+    fetch_statuses_mock: AsyncMock,
+    search_issues_mock: AsyncMock,
+    jira_issues,
+    app,
+):
+    # GIVEN
+    app.config.search_results_columns = ['a']
+    app.config.search_results_truncate_work_item_summary = 0
+    app.config.search_results_style_work_item_status = False
+    app.config.search_results_style_work_item_type = False
+    async with app.run_test():
+        main_screen = cast('MainScreen', app.screen)  # type:ignore[name-defined] # noqa: F821
+        # WHEN
+        main_screen.search_results_table.search_results = JiraIssueSearchResponse(
+            issues=jira_issues
+        )
+        # THEN
+        assert [str(c.label) for c in main_screen.search_results_table.columns.values()] == [
+            '#',
+            'Key',
+        ]
 
 
 @patch.object(IssuesSearchResultsTable, 'get_initial_results_set')
@@ -394,7 +407,6 @@ async def test_select_issue_in_search_results_datatable(
         await pilot.press('down')
         await pilot.press('enter')
         # THEN
-        assert main_screen.search_results_table.focus()
         assert main_screen.search_results_table.page == 1
         search_work_items_mock.assert_called_once()
         assert main_screen.search_results_table.search_results == JiraIssueSearchResponse(
@@ -444,7 +456,7 @@ async def test_open_delete_issue_modal_screen(
             issues=jira_issues, next_page_token=None, is_last=None
         )
         assert main_screen.search_results_table.current_work_item_key == jira_issues[1].key
-        assert isinstance(app.screen, ConfirmDeleteItemScreen)
+        assert isinstance(app.screen, ConfirmationScreen)
 
 
 @patch.object(SearchResultsContainer, '_update_border_subtitle')
@@ -538,9 +550,9 @@ async def test_delete_issue_modal_screen_click_delete(
         assert main_screen.search_results_table.search_results == JiraIssueSearchResponse(
             issues=jira_issues, next_page_token=None, is_last=None
         )
+        delete_work_item_mock.assert_called_once_with(jira_issues[1].key)
         assert main_screen.search_results_table.current_work_item_key != jira_issues[1].key
         assert isinstance(app.screen, MainScreen)
-        delete_work_item_mock.assert_called_once_with(jira_issues[1].key)
         update_border_subtitle_mock.assert_has_calls([call(), call()])
 
 
@@ -603,6 +615,84 @@ async def test_delete_issue_modal_screen_click_delete_currently_selected_item(
 @patch('jiratui.widgets.screen.MainScreen.fetch_issue_types')
 @patch('jiratui.widgets.screen.MainScreen.fetch_projects')
 @pytest.mark.asyncio
+async def test_open_quick_view_screen_with_item_selected(
+    search_projects_mock: AsyncMock,
+    fetch_issue_types_mock: AsyncMock,
+    fetch_statuses_mock: AsyncMock,
+    search_work_items_mock: AsyncMock,
+    jira_issues: list[JiraIssue],
+    app,
+):
+    app.config.search_results_truncate_work_item_summary = 10
+    app.config.search_results_style_work_item_status = False
+    app.config.search_results_style_work_item_type = False
+    app.config.search_results_per_page = 10
+    app.config.enable_goto = True
+    async with app.run_test() as pilot:
+        # GIVEN
+        search_work_items_mock.return_value = WorkItemSearchResult(
+            total=2,
+            response=JiraIssueSearchResponse(
+                issues=jira_issues, next_page_token=None, is_last=None
+            ),
+        )
+        main_screen = cast('MainScreen', app.screen)  # type:ignore[name-defined] # noqa: F821
+        # WHEN
+        await pilot.press('ctrl+r')
+        await pilot.press('down')
+        await pilot.press('down')
+        await pilot.press('v')
+        # THEN
+        assert main_screen.search_results_table.has_focus
+        assert isinstance(app.screen, WorkItemQuickViewScreen)
+
+
+@patch('jiratui.widgets.search.build_external_url_for_issue')
+@patch('jiratui.widgets.screen.MainScreen._search_work_items')
+@patch('jiratui.widgets.screen.MainScreen.fetch_statuses')
+@patch('jiratui.widgets.screen.MainScreen.fetch_issue_types')
+@patch('jiratui.widgets.screen.MainScreen.fetch_projects')
+@pytest.mark.asyncio
+async def test_open_in_browser_selected_item(
+    search_projects_mock: AsyncMock,
+    fetch_issue_types_mock: AsyncMock,
+    fetch_statuses_mock: AsyncMock,
+    search_work_items_mock: AsyncMock,
+    build_external_url_for_issue_mock: Mock,
+    jira_issues: list[JiraIssue],
+    app,
+):
+    app.config.search_results_truncate_work_item_summary = 10
+    app.config.search_results_style_work_item_status = False
+    app.config.search_results_style_work_item_type = False
+    app.config.search_results_per_page = 10
+    app.config.enable_goto = True
+    build_external_url_for_issue_mock.return_value = 'foo.bar'
+    async with app.run_test() as pilot:
+        # GIVEN
+        app.open_url = AsyncMock()
+        search_work_items_mock.return_value = WorkItemSearchResult(
+            total=2,
+            response=JiraIssueSearchResponse(
+                issues=jira_issues, next_page_token=None, is_last=None
+            ),
+        )
+        main_screen = cast('MainScreen', app.screen)  # type:ignore[name-defined] # noqa: F821
+        # WHEN
+        await pilot.press('ctrl+r')
+        await pilot.press('down')
+        await pilot.press('down')
+        await pilot.press('ctrl+o')
+        # THEN
+        assert main_screen.search_results_table.has_focus
+        app.open_url.assert_called_once_with('foo.bar')
+
+
+@patch('jiratui.widgets.screen.MainScreen._search_work_items')
+@patch('jiratui.widgets.screen.MainScreen.fetch_statuses')
+@patch('jiratui.widgets.screen.MainScreen.fetch_issue_types')
+@patch('jiratui.widgets.screen.MainScreen.fetch_projects')
+@pytest.mark.asyncio
 async def test_open_goto_screen_with_goto_enabled(
     search_projects_mock: AsyncMock,
     fetch_issue_types_mock: AsyncMock,
@@ -632,7 +722,7 @@ async def test_open_goto_screen_with_goto_enabled(
         await pilot.press('f6')
         # THEN
         assert main_screen.search_results_table.has_focus
-        assert isinstance(app.screen, GotToScreen)
+        assert isinstance(app.screen, GoToScreen)
 
 
 @patch('jiratui.widgets.screen.MainScreen._search_work_items')
@@ -670,3 +760,192 @@ async def test_open_goto_screen_with_goto_disabled(
         # THEN
         assert main_screen.search_results_table.has_focus
         assert isinstance(app.screen, MainScreen)
+
+
+@patch('jiratui.widgets.screen.MainScreen.fetch_issue')
+@patch('jiratui.widgets.screen.MainScreen._search_work_items')
+@patch('jiratui.widgets.screen.MainScreen.fetch_statuses')
+@patch('jiratui.widgets.screen.MainScreen.fetch_issue_types')
+@patch('jiratui.widgets.screen.MainScreen.fetch_projects')
+@pytest.mark.asyncio
+async def test_click_next_page_search_results(
+    fetch_projects_mock: AsyncMock,
+    fetch_issue_types_mock: AsyncMock,
+    fetch_statuses_mock: AsyncMock,
+    search_work_items_mock: AsyncMock,
+    fetch_issue_mock: AsyncMock,
+    jira_issues: list[JiraIssue],
+    app,
+):
+    app.config.search_results_truncate_work_item_summary = 10
+    app.config.search_results_style_work_item_status = False
+    app.config.search_results_style_work_item_type = False
+    app.config.search_results_per_page = 1
+    async with app.run_test() as pilot:
+        # GIVEN
+        search_work_items_mock.side_effect = [
+            WorkItemSearchResult(
+                total=2,
+                response=JiraIssueSearchResponse(
+                    issues=[jira_issues[0]], next_page_token='token_a'
+                ),
+            ),
+            WorkItemSearchResult(
+                total=2,
+                response=JiraIssueSearchResponse(issues=[jira_issues[1]], is_last=True),
+            ),
+        ]
+        main_screen = cast('MainScreen', app.screen)  # type:ignore[name-defined] # noqa: F821
+        # WHEN
+        await pilot.press('ctrl+r')
+        await pilot.press('alt+right')
+        # THEN
+        search_work_items_mock.assert_has_calls(
+            [
+                call(next_page_token=None, search_term=None, page=1),
+                call(next_page_token='token_a', search_term=None, page=2),
+            ]
+        )
+        assert main_screen.search_results_table.page == 2
+        assert main_screen.search_results_table.current_work_item_key == jira_issues[1].key
+        assert main_screen.search_results_container.border_subtitle == 'Page 2 of 2 (total: 2)'
+
+
+@patch('jiratui.widgets.screen.MainScreen.fetch_issue')
+@patch('jiratui.widgets.screen.MainScreen._search_work_items')
+@patch('jiratui.widgets.screen.MainScreen.fetch_statuses')
+@patch('jiratui.widgets.screen.MainScreen.fetch_issue_types')
+@patch('jiratui.widgets.screen.MainScreen.fetch_projects')
+@pytest.mark.asyncio
+async def test_click_next_page_search_results_with_missing_token(
+    fetch_projects_mock: AsyncMock,
+    fetch_issue_types_mock: AsyncMock,
+    fetch_statuses_mock: AsyncMock,
+    search_work_items_mock: AsyncMock,
+    fetch_issue_mock: AsyncMock,
+    jira_issues: list[JiraIssue],
+    app,
+):
+    app.config.search_results_truncate_work_item_summary = 10
+    app.config.search_results_style_work_item_status = False
+    app.config.search_results_style_work_item_type = False
+    app.config.search_results_per_page = 2
+    async with app.run_test() as pilot:
+        # GIVEN
+        search_work_items_mock.return_value = WorkItemSearchResult(
+            total=2,
+            response=JiraIssueSearchResponse(
+                issues=jira_issues, next_page_token=None, is_last=True
+            ),
+        )
+        main_screen = cast('MainScreen', app.screen)  # type:ignore[name-defined] # noqa: F821
+        # WHEN
+        await pilot.press('ctrl+r')
+        await pilot.press('alt+right')
+        # THEN
+        assert main_screen.search_results_table.current_work_item_key == jira_issues[0].key
+        assert main_screen.search_results_container.border_subtitle == 'Page 1 of 1 (total: 2)'
+        search_work_items_mock.assert_has_calls(
+            [
+                call(next_page_token=None, search_term=None, page=1),
+            ]
+        )
+        assert main_screen.search_results_table.page == 1
+
+
+@patch('jiratui.widgets.screen.MainScreen.fetch_issue')
+@patch('jiratui.widgets.screen.MainScreen._search_work_items')
+@patch('jiratui.widgets.screen.MainScreen.fetch_statuses')
+@patch('jiratui.widgets.screen.MainScreen.fetch_issue_types')
+@patch('jiratui.widgets.screen.MainScreen.fetch_projects')
+@pytest.mark.asyncio
+async def test_click_previous_page_search_results(
+    search_projects_mock: AsyncMock,
+    fetch_issue_types_mock: AsyncMock,
+    fetch_statuses_mock: AsyncMock,
+    search_work_items_mock: AsyncMock,
+    fetch_issue_mock: AsyncMock,
+    jira_issues: list[JiraIssue],
+    app,
+):
+    app.config.search_results_truncate_work_item_summary = 10
+    app.config.search_results_style_work_item_status = False
+    app.config.search_results_style_work_item_type = False
+    app.config.search_results_per_page = 1
+    async with app.run_test() as pilot:
+        # GIVEN
+        search_work_items_mock.side_effect = [
+            WorkItemSearchResult(
+                total=2,
+                response=JiraIssueSearchResponse(
+                    issues=[jira_issues[0]], next_page_token='token_a', is_last=False
+                ),
+            ),
+            WorkItemSearchResult(
+                total=2, response=JiraIssueSearchResponse(issues=[jira_issues[1]], is_last=True)
+            ),
+            WorkItemSearchResult(
+                total=2,
+                response=JiraIssueSearchResponse(
+                    issues=[jira_issues[0]], next_page_token='token_a', is_last=False
+                ),
+            ),
+        ]
+        main_screen = cast('MainScreen', app.screen)  # type:ignore[name-defined] # noqa: F821
+        # WHEN
+        await pilot.press('ctrl+r')
+        await pilot.press('alt+right')
+        await pilot.press('alt+left')
+        # THEN
+        search_work_items_mock.assert_has_calls(
+            [
+                call(next_page_token=None, search_term=None, page=1),
+                call(next_page_token='token_a', search_term=None, page=2),
+                call(next_page_token=None, search_term=None, page=1),
+            ]
+        )
+        assert main_screen.search_results_table.page == 1
+        assert main_screen.search_results_table.current_work_item_key == jira_issues[0].key
+        assert main_screen.search_results_container.border_subtitle == 'Page 1 of 2 (total: 2)'
+
+
+@patch('jiratui.widgets.screen.MainScreen.fetch_issue')
+@patch('jiratui.widgets.screen.MainScreen._search_work_items')
+@patch('jiratui.widgets.screen.MainScreen.fetch_statuses')
+@patch('jiratui.widgets.screen.MainScreen.fetch_issue_types')
+@patch('jiratui.widgets.screen.MainScreen.fetch_projects')
+@pytest.mark.asyncio
+async def test_click_previous_page_on_first_page(
+    search_projects_mock: AsyncMock,
+    fetch_issue_types_mock: AsyncMock,
+    fetch_statuses_mock: AsyncMock,
+    search_work_items_mock: AsyncMock,
+    fetch_issue_mock: AsyncMock,
+    jira_issues: list[JiraIssue],
+    app,
+):
+    app.config.search_results_truncate_work_item_summary = 10
+    app.config.search_results_style_work_item_status = False
+    app.config.search_results_style_work_item_type = False
+    app.config.search_results_per_page = 2
+    async with app.run_test() as pilot:
+        # GIVEN
+        search_work_items_mock.return_value = WorkItemSearchResult(
+            total=2,
+            response=JiraIssueSearchResponse(
+                issues=jira_issues, next_page_token=None, is_last=True
+            ),
+        )
+        main_screen = cast('MainScreen', app.screen)  # type:ignore[name-defined] # noqa: F821
+        # WHEN
+        await pilot.press('ctrl+r')
+        await pilot.press('alt+left')
+        # THEN
+        search_work_items_mock.assert_has_calls(
+            [
+                call(next_page_token=None, search_term=None, page=1),
+            ]
+        )
+        assert main_screen.search_results_table.page == 1
+        assert main_screen.search_results_table.current_work_item_key == jira_issues[0].key
+        assert main_screen.search_results_container.border_subtitle == 'Page 1 of 1 (total: 2)'

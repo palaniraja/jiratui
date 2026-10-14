@@ -98,7 +98,7 @@
 
 /* Tab Pane - Subtasks */
 
-IssueChildWorkItemsWidget {
+SubtasksWidget {
     hatch: right $success 20%;
     scrollbar-size-vertical: 1;
 }
@@ -114,6 +114,9 @@ IssueRemoteLinksWidget {
 
 IssueAttachmentsWidget {
     hatch: right $success 20%;
+}
+
+AttachmentsDataTable {
     scrollbar-size-vertical: 1;
 }
 
@@ -144,6 +147,10 @@ IssueCommentsWidget {
 }
 
 /*  Work Item Details */
+
+IssueDetailsWidget {
+    hatch: right $success 20%;
+}
 
 #issue-details-form {
     scrollbar-size-vertical: 1;
@@ -279,6 +286,10 @@ CustomTitle > Rule.-horizontal {
 .dropdown {
     border: round $primary-lighten-3;
     padding: 0 1;
+    /* focus-within: while the overlay is open the child SelectOverlay holds the focus */
+    &:focus-within {
+        border: round $accent-lighten-3;
+    }
 }
 
 .input-checkbox {
@@ -365,42 +376,6 @@ QuitScreen > Grid {
     width: 100%;
 }
 
-/* Delete Work Item Screen */
-
-ConfirmDeleteItemScreen {
-    align: center middle;
-    background: $background 80%;
-}
-ConfirmDeleteItemScreen > Vertical {
-    width: 60%;
-    height: auto;
-    border: round $foreground;
-    padding: 0 1;
-    & > Static {
-        margin-top: 1;
-    }
-}
-#delete-work-item-button {
-    width: 20%;
-    padding: 0 0;
-    box_sizing: content-box;
-    border-top: blank $surface-lighten-1;
-    border-bottom: blank $surface-lighten-1;
-}
-#delete-work-item-button-cancel {
-    width: 20%;
-    padding: 0 0;
-    box_sizing: content-box;
-    border-top: blank $surface-lighten-1;
-    border-bottom: blank $surface-lighten-1;
-}
-
-.delete-work-item-grid-buttons {
-    grid-size: 4 1;
-    grid-columns: 25% 25%;
-    align: center middle;
-}
-
 /* Work Item (read-only) Details Screen */
 
 WorkItemQuickViewScreen {
@@ -442,12 +417,12 @@ HistoryScreen > VerticalScroll {
 
 /* Go-To Screen */
 
-GotToScreen {
+GoToScreen {
     align: center middle;
     background: $background 80%;
 }
 
-GotToScreen > VerticalScroll {
+GoToScreen > VerticalScroll {
     width: 60%;
     height: 70%;
     border: round $foreground;
@@ -464,11 +439,12 @@ GotToScreen > VerticalScroll {
 
 AddCommentScreen {
     align: center middle;
-    background: $background 80%;
+    background: $background 90%;
 }
-AddCommentScreen > Vertical {
+
+#add-comment-screen-vertical {
     width: 60%;
-    height: 60%;
+    height: 50%;
     border: round $foreground;
     background: $background;
     padding: 0 1;
@@ -482,6 +458,19 @@ AddCommentScreen > Vertical {
         margin-top: 1;
     }
 }
+
+UserMentionOverlay {
+    align: center middle;
+    width: 100%;
+    height: auto;
+    background: $background;
+    padding: 1 0;
+    & > JiraUserInput {
+        border: round $primary;
+        background: transparent;
+    }
+}
+
 #add-comment-button-save {
     width: 20%;
     padding: 0 0;
@@ -585,6 +574,9 @@ AddWorkItemRelationshipScreen > Vertical {
     & > Static {
         margin-top: 1;
     }
+    & > #autocomplete-container {
+        height: 1;
+    }
 }
 #add-link-button-save {
     width: 20%;
@@ -616,9 +608,12 @@ IssueLinkTypeSelector {
     width: auto;
     border: round $accent;
     padding: 0 1;
+    &:focus-within {
+        border: round $accent-lighten-3;
+    }
 }
 
-LinkedWorkItemInputWidget {
+LinkedWorkItemKey {
     box_sizing: content-box;
     height: 1;
     border: round $primary-lighten-3;
@@ -639,11 +634,17 @@ LinkedWorkItemInputWidget {
 WorkItemProjectSelectionField {
     border: round $accent;
     padding: 0 1;
+    &:focus-within {
+        border: round $accent-lighten-3;
+    }
 }
 
 WorkItemTypeSelectionField {
     border: round $accent;
     padding: 0 1;
+    &:focus-within {
+        border: round $accent-lighten-3;
+    }
 }
 
 .create-work-item-multi-user-picker {
@@ -665,6 +666,9 @@ WorkItemTypeSelectionField {
 .create-work-item-user-picker {
     border: round $primary-lighten-3;
     padding: 0 1;
+    &:focus-within {
+        border: round $accent-lighten-3;
+    }
 }
 
 .create-work-item-generic-input-field {
@@ -695,6 +699,9 @@ WorkItemTypeSelectionField {
     &.required {
         border: round $accent;
     }
+    &:focus-within {
+        border: round $accent-lighten-3;
+    }
 }
 
 .update-work-item-generic-selector {
@@ -708,21 +715,24 @@ WorkItemTypeSelectionField {
     &.required {
         border: round $accent;
     }
+    &:focus-within {
+        border: round $accent-lighten-3;
+    }
 }
 
 .add-work-item-form {
     box_sizing: border-box;
-
     margin: 0 0;
     padding: 0 0;
     scrollbar-size-vertical: 1;
+    & #user-mention-overlay-container {
+        height: auto;
+    }
 }
 .add-work-item-form-textarea-fields {
     box_sizing: border-box;
-
     margin: 0 0;
     padding: 0 0;
-    scrollbar-size-vertical: 1;
 }
 .add-work-item-buttons {
     height: auto;
@@ -737,7 +747,7 @@ WorkItemTypeSelectionField {
 
 AddWorkItemScreen {
     align: center middle;
-    background: $background 80%;
+    background: $background 90%;
 }
 AddWorkItemScreen > Vertical {
     width: 95%;
@@ -811,16 +821,13 @@ ConfirmationScreen {
 }
 
 ConfirmationScreen > Vertical {
-    width: 40%;
-    height: 30%;
+    width: 50%;
+    height: 35%;
     border: round $foreground;
-    padding: 0 1;
-    & > Static {
-        margin-top: 1;
-    }
+    padding: 0 1 0 1;
 }
 
-#confirmation-button-accept {
+.confirmation-button-accept {
     width: 20%;
     padding: 0 0;
     box_sizing: content-box;
@@ -828,7 +835,7 @@ ConfirmationScreen > Vertical {
     border-bottom: blank $surface-lighten-1;
 }
 
-#confirmation-button-cancel {
+.confirmation-button-cancel {
     width: 20%;
     padding: 0 0;
     box_sizing: content-box;
@@ -842,9 +849,17 @@ ConfirmationScreen > Vertical {
     align: center middle;
 }
 
-#confirmation-question {
+.confirmation-question-label {
     column-span: 2;
-    height: 1fr;
+    margin-top: 2;
+    width: 1fr;
+    content-align: center middle;
+}
+
+.confirmation-warning-message {
+    column-span: 2;
+    margin-top: 1;
+    margin-bottom: 2;
     width: 1fr;
     content-align: center middle;
 }
@@ -919,7 +934,7 @@ ServerInfoScreen {
 }
 
 ServerInfoScreen > VerticalScroll {
-    width: 60%;
+    width: 80%;
     height: 100%;
     border: round $foreground;
     padding: 0 1;
@@ -936,29 +951,42 @@ ConfigFileScreen {
     background: $background 80%;
 }
 
-ConfigFileScreen > Vertical {
-    width: 70%;
-    height: 100%;
+ConfigFileScreen > Horizontal {
+    width: 85%;
+    height: 90%;
     border: round $foreground;
-    padding: 0 1;
+    padding: 0 0;
 }
-ConfigFileScreen > Vertical > DataTable {
+ConfigFileScreen > Horizontal > ConfigTable {
     background: transparent;
-    height: 50%;
+    height: auto;
     scrollbar-size-vertical: 1;
-    margin-top: 1
+    margin-top: 1;
+    border: round $primary;
+    &:focus {
+        border: round $accent-lighten-3;
+    }
+}
+
+ConfigFileScreen > Horizontal > VerticalScroll {
+    background: transparent;
+    height: auto;
+    scrollbar-size-vertical: 1;
 }
 
 .config-file-textarea {
-    margin-top: 1;
     background: $background;
     scrollbar-size-vertical: 1;
-    border: solid $accent;
+    border: round $primary;
+    margin-top: 1;
+    &:focus {
+        border: round $accent-lighten-3;
+    }
 }
 
 /* Subtasks */
 
-ChildWorkItemCollapsible {
+SubtaskCollapsible {
     border: round $accent;
     background: transparent;
     padding-bottom: 0;
@@ -1024,6 +1052,10 @@ JQLEditorScreen > Vertical {
 
 /* Work Item Information (description, summary and custom fields) */
 
+WorkItemInfoContainer {
+    hatch: right $success 20%;
+}
+
 .textarea-collapsible {
     border: round $secondary-lighten-3;
     background: transparent;
@@ -1060,20 +1092,50 @@ EditTextContentScreen {
     align: center middle;
     background: $background 80%;
 }
+
 EditTextContentScreen > Vertical {
     width: 80%;
-    height: 80%;
+    height: 90%;
     border: round $foreground;
     background: $background;
     padding: 0 1;
-    & > TextArea {
-        margin-top: 1;
+    & > ADFMarkdownTextAreaWidget {
         scrollbar-size-vertical: 1;
         border: round $primary;
         background: transparent;
+        box_sizing: border-box;
+        height: 1fr;
+        width: 100%;
+        margin-top: 0;
+        padding: 0 1;
+        &.required {
+            border: round $accent;
+        }
+        &:focus {
+            border: round $accent-lighten-3;
+        }
+    }
+    & > PlainTextTextAreaWidget {
+        scrollbar-size-vertical: 1;
+        border: round $primary;
+        background: transparent;
+        box_sizing: border-box;
+        height: 1fr;
+        width: 100%;
+        margin-top: 0;
+        padding: 0 1;
+        &.required {
+            border: round $accent;
+        }
+        &:focus {
+            border: round $accent-lighten-3;
+        }
     }
     & > ItemGrid {
         margin-top: 1;
+    }
+    & #user-mention-overlay-container {
+        height: auto;
     }
 }
 
@@ -1224,6 +1286,9 @@ GitBranchNameInput {
 GitRepositorySelectionWidget {
     border: round $accent;
     padding: 0 1;
+    &:focus-within {
+        border: round $accent-lighten-3;
+    }
 }
 
 /* Screen for logging work */
@@ -1377,7 +1442,7 @@ SelectionsScreen > SelectionList {
     background: transparent;
 }
 
-UsersAutoComplete {
+UsersAutoComplete, UserMentionAutoComplete {
     /* Customize the dropdown */
     & AutoCompleteList {
         max-height: 6;                  /* The number of lines before scrollbars appear */
@@ -1448,4 +1513,26 @@ MultiSelectWidget {
 
 .time-tracking-container {
     height: auto;
+}
+
+WebLinksCollapsible {
+    width: 1fr;
+    height: auto;
+    border: round $secondary-lighten-3;
+    padding: 0 0;
+    background: transparent;
+    &:focus-within {
+        background-tint: $foreground 5%;
+    }
+    &.-collapsed > Contents {
+        display: none;
+    }
+    & > CollapsibleTitle {
+        text-style: italic;
+        color: $accent-lighten-1;
+    }
+}
+
+WebLinksDataTable {
+    background: transparent;
 }

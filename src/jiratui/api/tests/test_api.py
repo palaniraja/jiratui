@@ -877,6 +877,25 @@ async def test_server_info(jira_api: JiraAPI):
 
 @pytest.mark.asyncio
 @respx.mock
+async def test_get_favourite_filters(jira_api: JiraAPI):
+    # GIVEN
+    route = respx.get(get_url_pattern('filter/favourite'))
+    route.mock(
+        return_value=httpx.Response(
+            200,
+            json=[{'id': '10000', 'name': 'Not done', 'jql': 'statusCategory != Done'}],
+        )
+    )
+    # WHEN
+    result = await jira_api.get_favourite_filters()
+    # THEN
+    assert route.calls.last.request.url.path == '/rest/api/3/filter/favourite'
+    assert route.calls.last.request.url.params['expand'] == 'jql'
+    assert result == [{'id': '10000', 'name': 'Not done', 'jql': 'statusCategory != Done'}]
+
+
+@pytest.mark.asyncio
+@respx.mock
 async def test_myself(jira_api: JiraAPI):
     # GIVEN
     route = respx.get(get_url_pattern('myself'))
@@ -1375,6 +1394,39 @@ async def test_add_comment_with_api_v2(jira_api_v2: JiraAPIv2):
     # THEN
     assert route.calls.last.request.url.path == '/rest/api/2/issue/1/comment'
     assert json.loads(route.calls.last.request.content) == {'body': 'Hello'}
+    assert result == {}
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_update_comment(jira_api: JiraAPI):
+    # GIVEN
+    route = respx.put(get_url_pattern('issue/1/comment/2'))
+    route.mock(
+        return_value=httpx.Response(
+            200,
+            json={},
+        )
+    )
+    # WHEN
+    result = await jira_api.update_comment(
+        '1',
+        '2',
+        {
+            'content': [{'content': [{'text': 'Hello', 'type': 'text'}], 'type': 'paragraph'}],
+            'type': 'doc',
+            'version': 1,
+        },
+    )
+    # THEN
+    assert route.calls.last.request.url.path == '/rest/api/3/issue/1/comment/2'
+    assert json.loads(route.calls.last.request.content) == {
+        'body': {
+            'content': [{'content': [{'text': 'Hello', 'type': 'text'}], 'type': 'paragraph'}],
+            'type': 'doc',
+            'version': 1,
+        }
+    }
     assert result == {}
 
 
@@ -3508,18 +3560,21 @@ async def test_get_attachment_content_using_jira_dc(
     get_attachment_mock: AsyncMock, jira_api_dc: JiraDataCenterAPI
 ):
     # GIVEN
-    get_attachment_mock.return_value = {'content': 'https://foo.bar/path/filename.abc?q=1#f2'}
-    route = respx.get('https://foo.bar/rest/api/2/path/filename.abc?q=1')
+    get_attachment_mock.return_value = {
+        'content': 'http://internal-jira/secure/attachment/1/filename.abc?q=1#f2'
+    }
+    route = respx.get('https://foo.bar/secure/attachment/1/filename.abc?q=1')
     route.mock(
         return_value=httpx.Response(
             200,
-            json={},
+            content=b'attachment contents',
         )
     )
     # WHEN
-    await jira_api_dc.get_attachment_content('1')
+    result = await jira_api_dc.get_attachment_content('1')
     # THEN
-    assert route.calls.last.request.url.path == '/rest/api/2/path/filename.abc'
+    assert route.calls.last.request.url.path == '/secure/attachment/1/filename.abc'
+    assert result == b'attachment contents'
 
 
 @patch.object(JiraDataCenterAPI, 'get_attachment')

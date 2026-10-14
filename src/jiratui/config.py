@@ -2,7 +2,7 @@ from contextvars import ContextVar
 import os
 from pathlib import Path
 
-from pydantic import Field, SecretStr
+from pydantic import BaseModel, Field, SecretStr
 from pydantic_settings import (
     BaseSettings,
     PydanticBaseSettingsSource,
@@ -16,7 +16,7 @@ from jiratui.constants import (
     ISSUE_SEARCH_DEFAULT_MAX_RESULTS,
 )
 from jiratui.files import get_config_file
-from jiratui.models import BaseModel, WorkItemsSearchOrderBy
+from jiratui.models import WorkItemsSearchOrderBy
 
 
 class SSLConfiguration(BaseModel):
@@ -94,6 +94,9 @@ class ApplicationConfiguration(BaseSettings):
     """Set this to False if your Jira instance run on-premises."""
     use_bearer_authentication: bool = False
     """Set this to `True` if your Jira instance uses Bearer authentication instead of Basic authentication."""
+    use_cert_authentication: bool = False
+    """Set this to `True` if your Jira instance uses certificate-based authentication instead of Bearer authentication
+    or Basic authentication."""
     jira_user_group_id: str | None = None
     """**[DEPRECATED]** The ID of the group that contains all (or most) of the Jira users in your Jira installation. This
     value is used as a fall back mechanism to fetch available users. This is only supported in the Jira Cloud
@@ -126,7 +129,8 @@ class ApplicationConfiguration(BaseSettings):
     """If `True`, the Active Sprint checkbox will be enabled by default when the application starts, filtering search
     results to show only work items in the currently active sprint."""
     custom_field_id_sprint: str | None = None
-    """The name of the custom field used by your Jira application to identify the sprints. Example: customfield_12345"""
+    """(DEPRECATED) The name of the custom field used by your Jira application to identify the sprints.
+    Example: customfield_12345. This will be removed in a future release."""
     fetch_attachments_on_delete: bool = True
     """When this is `True` (default) the application will fetch the attachments of a work item after an attachment is
     deleted from the list of attachments. This makes the data more accurate but slower due to the extra request. When
@@ -150,12 +154,18 @@ class ApplicationConfiguration(BaseSettings):
     }
     ```
     """
+    show_favourite_filters_in_jql_editor: bool = False
+    """If `True` the JQL Expression Editor will fetch the filters that the user has favourited (starred) in Jira and
+    list them in the dropdown next to the expressions defined in `pre_defined_jql_expressions`."""
     jql_expression_id_for_work_items_search: int | None = None
     """If set to one of the expression IDs defined in pre_defined_jql_expressions then the app will use this expression
     to retrieve work items when not criteria and JQL query is provided by the user."""
     search_results_truncate_work_item_summary: int | None = None
     """When this is defined the summary of a work item will be truncated to the specified length when it is displayed in
     the search results."""
+    cli_search_results_truncate_work_item_summary: int | None = 20
+    """When this is defined the summary of a work item will be truncated to the specified length when it is displayed in
+    the search results for cli tool."""
     search_results_style_work_item_status: bool = True
     """If `True` (default) the status of a work item will be styled when it is displayed in the search results."""
     search_results_style_work_item_type: bool = True
@@ -201,11 +211,16 @@ class ApplicationConfiguration(BaseSettings):
     """When this is `True` JiraTUI will use Jira ability to do full-text search not only in summary and description
     fields but in any text-based field, including comments. This may be slower. If this is False JiraTUI will only
     search items by summary and description fields."""
-    ssl: SSLConfiguration | None = Field(default_factory=SSLConfiguration)
+    ssl: SSLConfiguration | None = Field(default=None)
     """SSL configuration for client-side certificates and CA bundle."""
     search_results_default_order: WorkItemsSearchOrderBy = WorkItemsSearchOrderBy.CREATED_DESC
     """The default order for search results. Accepts values from [WorkItemsSearchOrderBy](#jiratui.models.WorkItemsSearchOrderBy) enum: `CREATED_ASC`,
     `CREATED_DESC`, `PRIORITY_ASC`, `PRIORITY_DESC`, `KEY_ASC`, `KEY_DESC`."""
+    search_results_columns: list[str] | None = None
+    """The columns you want to see in the search results.
+    The columns supported are: `status`, `issuetype`, `parent`, `assignee`, `reporter`, `summary`. If none is provided
+    then the default list of columns will be: `key`, `status`, `issuetype`, `parent', `summary`.
+    """
     git_repositories: dict | None = None
     """The Git repositories to create new branches based on work items. It expects a mapping from user-defined IDs into
     a dictionary with the name of the repository and the path to the directory that contains the .git directory.
@@ -261,6 +276,8 @@ class ApplicationConfiguration(BaseSettings):
     enable_goto: bool = True
     """Enables/Disable the feature that allows users to open a modal screen to go to (aka. search and fetch) items
     related to the currently-selected item."""
+    key_bindings_style: str = 'legacy'
+    """Choices are: legacy (default) or standard"""
 
     model_config = SettingsConfigDict(
         extra='allow',
@@ -275,20 +292,23 @@ class ApplicationConfiguration(BaseSettings):
         dotenv_settings: PydanticBaseSettingsSource,
         file_secret_settings: PydanticBaseSettingsSource,
     ) -> tuple[PydanticBaseSettingsSource, ...]:
-        if jira_tui_config_file := os.getenv('JIRA_TUI_CONFIG_FILE'):
-            conf_file = Path(jira_tui_config_file).resolve()
-        else:
-            conf_file = get_config_file()
-
-        if not conf_file.exists():
-            raise FileNotFoundError(f'Unable to find the config file you provided: {conf_file}')
-
+        conf_file = cls._get_config_file()
         return (
             YamlConfigSettingsSource(settings_cls, yaml_file=conf_file),
             env_settings,
             dotenv_settings,
             init_settings,
         )
+
+    @classmethod
+    def _get_config_file(cls) -> Path:
+        if jira_tui_config_file := os.getenv('JIRA_TUI_CONFIG_FILE'):
+            conf_file = Path(jira_tui_config_file).resolve()
+        else:
+            conf_file = get_config_file()
+        if not conf_file.exists():
+            raise FileNotFoundError(f'Unable to find the config file you provided: {conf_file}')
+        return conf_file
 
 
 CONFIGURATION: ContextVar[ApplicationConfiguration] = ContextVar('configuration')

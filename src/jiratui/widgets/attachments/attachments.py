@@ -7,14 +7,16 @@ from typing import cast
 from textual import on
 from textual.app import ComposeResult
 from textual.binding import Binding
-from textual.containers import Center, VerticalScroll
+from textual.containers import Center, Vertical, VerticalScroll
 from textual.message import Message
 from textual.reactive import Reactive, reactive
 from textual.screen import ModalScreen
 from textual.widget import Widget
 from textual.widgets import DataTable, LoadingIndicator, Markdown, Static, TextArea
-from textual_image.widget import Image
+from textual_image.widget import Image, SixelImage
 
+from jiratui.actions.constants import SupportedActions
+from jiratui.actions.keys import get_application_key_bindings
 from jiratui.api_controller.controller import APIControllerResponse
 from jiratui.config import CONFIGURATION
 from jiratui.models import Attachment
@@ -23,6 +25,7 @@ from jiratui.utils.mime import (
     can_view_attachment,
     is_image,
 )
+from jiratui.utils.ui_actions import Actionable, UIAction
 from jiratui.utils.urls import build_external_url_for_attachment
 from jiratui.widgets.attachments.add import AddAttachmentScreen
 from jiratui.widgets.screens.confirmation import ConfirmationScreen
@@ -36,32 +39,51 @@ class WorkItemAttachments:
     attachments: list[Attachment] | None = None
 
 
-class AttachmentsDataTable(DataTable):
+class AttachmentsDataTable(Actionable, DataTable, inherit_bindings=False):  # type:ignore[call-arg]
     """A [DataTable](#textual.widgets.DataTable) to list the files attached to a work item.
 
     The table is responsible for:
-    - Opening the file in the browser when the user presses `^o`.
-    - Opening a confirmation screen user presses `d` to delete an attachment and, posting the message
-    [AttachmentsDataTable.Deleted](#jiratui.widgets.attachments.attachments.AttachmentsDataTable.Deleted) to request a
-    handler to delete the attachment.
+    - Opening the file in the browser when the user presses the key for the action `open_attachment`.
+    - Opening a confirmation screen user presses the key for the action `delete_attachment` to delete an attachment
+    and, posting the message [AttachmentsDataTable.Deleted](#jiratui.widgets.attachments.attachments.AttachmentsDataTable.Deleted)
+    to request a handler to delete the attachment.
     """
+
+    ACTIONS: list[UIAction] = []
+    # set up the key-bindings based on the configuration selected by the user
+    key_bindings: dict[str, dict] = get_application_key_bindings()
+    for supported_action_id in [
+        SupportedActions.OPEN_ATTACHMENT,
+        SupportedActions.DELETE_ATTACHMENT,
+        SupportedActions.SELECT_CURSOR,
+        SupportedActions.CURSOR_UP,
+        SupportedActions.CURSOR_DOWN,
+        SupportedActions.PAGE_UP,
+        SupportedActions.PAGE_DOWN,
+        SupportedActions.SCROLL_TOP,
+        SupportedActions.SCROLL_BOTTOM,
+    ]:
+        data = key_bindings.get(supported_action_id.value, {})
+        ACTIONS.append(
+            UIAction(
+                action=supported_action_id.value,
+                keys=data.get('keys', []),
+                show=data.get('show', False),
+                description=data.get('description'),
+                tooltip=data.get('tooltip', ''),
+            )
+        )
 
     BINDINGS = [
         Binding(
-            key='d',
-            action='delete_attachment',
-            description='Delete',
-            key_display='d',
-            tooltip='Deletes the attachment',
-        ),
-        Binding(
-            key='ctrl+o',
-            action='open_attachment',
-            description='Browse',
-            show=True,
-            key_display='^o',
-            tooltip='Open file in the browser',
-        ),
+            key=','.join(action.keys),
+            action=action.action,
+            show=action.show,
+            description=action.description or '',
+            tooltip=action.tooltip,
+        )
+        for action in ACTIONS
+        if isinstance(action.action, str)
     ]
     NOTIFICATIONS_DEFAULT_TITLE = 'Work Item Attachments'
 
@@ -169,7 +191,7 @@ class AttachmentsDataTable(DataTable):
             self.notify('Deleting attachment...', title=self.NOTIFICATIONS_DEFAULT_TITLE)
 
 
-class IssueAttachmentsWidget(VerticalScroll):
+class IssueAttachmentsWidget(Actionable, Vertical, inherit_bindings=False, can_focus=True):  # type:ignore[call-arg]
     """A container for displaying the files attached to a work item.
 
     This widget is responsible for the following:
@@ -188,14 +210,34 @@ class IssueAttachmentsWidget(VerticalScroll):
     """
 
     HELP = 'See Attachments section in the help'
+
+    ACTIONS: list[UIAction] = []
+    # set up the key-bindings based on the configuration selected by the user
+    key_bindings: dict[str, dict] = get_application_key_bindings()
+    for supported_action_id in [
+        SupportedActions.ADD_ATTACHMENT,
+    ]:
+        data = key_bindings.get(supported_action_id.value, {})
+        ACTIONS.append(
+            UIAction(
+                action=supported_action_id.value,
+                keys=data.get('keys', []),
+                show=data.get('show', False),
+                description=data.get('description'),
+                tooltip=data.get('tooltip', ''),
+            )
+        )
+
     BINDINGS = [
         Binding(
-            key='ctrl+u,n',
-            action='add_attachment',
-            description='Attach File',
-            key_display='n',
-            tooltip='Attach a new file to a work item',
-        ),
+            key=','.join(action.keys),
+            action=action.action,
+            show=action.show,
+            description=action.description or '',
+            tooltip=action.tooltip,
+        )
+        for action in ACTIONS
+        if isinstance(action.action, str)
     ]
 
     attachments: Reactive[WorkItemAttachments | None] = reactive(None)
@@ -365,7 +407,7 @@ class ViewAttachmentScreen(ModalScreen):
     - Building a widget to display the contents of the file depending on the type of file.
     """
 
-    BINDINGS = [('escape', 'app.pop_screen', 'Close Image')]
+    BINDINGS = [('escape', 'close', 'Close Image')]
     TITLE = 'Image'
     HELP = None
 
@@ -374,6 +416,7 @@ class ViewAttachmentScreen(ModalScreen):
         self._attachment_id = attachment_id
         self._attachment_file_type = attachment_file_type
         self._attachment_file_name = attachment_file_name
+        self._rendered_sixel_image = False
 
     @property
     def center_widget(self) -> Center:
@@ -391,6 +434,7 @@ class ViewAttachmentScreen(ModalScreen):
     async def _download_attachment(self, attachment_id: str) -> None:
         app = cast('JiraApp', self.screen.app)  # type:ignore[name-defined] # noqa: F821
         response: APIControllerResponse = await app.api.get_attachment_content(attachment_id)
+        app.logger.warning(response)
         container = self.center_widget
         await container.remove_children(LoadingIndicator)
         if response.success and response.result:
@@ -403,6 +447,7 @@ class ViewAttachmentScreen(ModalScreen):
                 await container.mount(Static('Unable to display the file'))
             else:
                 if widget:
+                    self._rendered_sixel_image = isinstance(widget, SixelImage)
                     await container.mount(widget)
                 else:
                     await container.mount(Static('Unsupported file type'))
@@ -416,6 +461,20 @@ class ViewAttachmentScreen(ModalScreen):
 
     async def on_mount(self):
         self.run_worker(self._download_attachment(self._attachment_id))
+
+    async def action_close(self) -> None:
+        """Close the viewer and remove any Sixel graphics left by the terminal."""
+        rendered_sixel_image = self._rendered_sixel_image
+        await self.app.pop_screen()
+
+        if rendered_sixel_image:
+            if driver := self.app._driver:  # type:ignore[attr-defined]
+                # Erase the terminal display move the cursor to the
+                # top-left corner and send both commands.
+                # The active Textual screen is repainted below to restore its UI.
+                driver.write('\x1b[2J\x1b[H')
+                driver.flush()
+            self.app.screen.refresh(repaint=True)
 
 
 class FileAttachmentWidget:

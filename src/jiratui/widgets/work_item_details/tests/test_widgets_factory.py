@@ -1,3 +1,5 @@
+from unittest.mock import patch
+
 import pytest
 
 from jiratui.app import JiraApp
@@ -9,10 +11,13 @@ from jiratui.widgets.commons.widgets import (
     MultiSelectWidget,
     NumericInputWidget,
     SelectionWidget,
+    SprintSelectionWidget,
+    TeamSelectionWidget,
     TextInputWidget,
     URLWidget,
 )
 from jiratui.widgets.work_item_details.factory import create_dynamic_widgets_for_updating_work_item
+from jiratui.widgets.work_item_details.fields import IssueSprintField
 
 
 @pytest.fixture
@@ -39,7 +44,18 @@ def work_item() -> JiraIssue:
                 },
             }
         },
-        custom_fields={'customfield_10021': 'https://foo.bar'},
+        custom_fields={
+            'customfield_10021': 'https://foo.bar',
+            'customfield_10020': [
+                {
+                    'id': 5,
+                    'name': 'This Sprint',
+                    'state': 'active',
+                    'startDate': '2026-01-23T08:59:46.636Z',
+                    'endDate': '2026-02-06T09:19:46.636Z',
+                }
+            ],
+        },
     )
 
 
@@ -134,7 +150,6 @@ def test_create_dynamic_widgets_skip_static_update_fields_by_name(
         'reporter',
         'project',
         'issuetype',
-        'sprint',
         'team',
     ],
 )
@@ -1009,6 +1024,73 @@ async def test_create_dynamic_widgets_custom_field_multicheckboxes_without_chang
         assert widgets[0].value_has_changed is False
 
 
+###
+# MULTI_VERSION
+###
+
+
+@pytest.fixture
+def multiversion_edit_meta_fields() -> dict:
+    return {
+        'customfield_13610': {
+            'required': False,
+            'schema': {
+                'type': 'array',
+                'items': 'version',
+                'custom': 'com.atlassian.jira.plugin.system.customfieldtypes:multiversion',
+                'customId': 13610,
+            },
+            'name': 'Tested In:',
+            'key': 'customfield_13610',
+            'operations': ['set', 'add', 'remove'],
+            'allowedValues': [
+                {'id': '10100', 'name': '1.0.0', 'archived': False, 'released': True},
+                {'id': '10101', 'name': '1.1.0', 'archived': False, 'released': False},
+            ],
+        }
+    }
+
+
+@pytest.mark.asyncio
+async def test_create_dynamic_widgets_custom_field_multiversion(
+    work_item: JiraIssue, app: JiraApp, multiversion_edit_meta_fields: dict
+):
+    # GIVEN
+    work_item.edit_meta['fields'] = multiversion_edit_meta_fields
+    work_item.custom_fields = {
+        'customfield_13610': [{'id': '10100', 'name': '1.0.0', 'released': True}]
+    }
+
+    # WHEN
+    async with app.run_test():
+        widgets = create_dynamic_widgets_for_updating_work_item(work_item)
+        # THEN
+        assert len(widgets) == 1
+        assert isinstance(widgets[0], MultiSelectWidget)
+        assert widgets[0].id == 'customfield_13610'
+        assert widgets[0].border_title == 'Tested In:'
+        assert widgets[0].disabled is False
+        assert widgets[0].get_value_for_update() == [{'id': '10100'}]
+        assert widgets[0].value_has_changed is False
+
+
+@pytest.mark.asyncio
+async def test_create_dynamic_widgets_custom_field_multiversion_without_custom_fields_values(
+    work_item: JiraIssue, app: JiraApp, multiversion_edit_meta_fields: dict
+):
+    # GIVEN
+    work_item.edit_meta['fields'] = multiversion_edit_meta_fields
+    work_item.custom_fields = None
+
+    # WHEN
+    async with app.run_test():
+        widgets = create_dynamic_widgets_for_updating_work_item(work_item)
+        # THEN
+        assert len(widgets) == 1
+        assert isinstance(widgets[0], MultiSelectWidget)
+        assert widgets[0].get_value_for_update() == []
+
+
 @pytest.mark.asyncio
 async def test_create_dynamic_widgets(work_item: JiraIssue, app: JiraApp):
     # WHEN
@@ -1184,3 +1266,289 @@ async def test_create_dynamic_widgets_field_date_changing_value(
         widgets[0].value = '2025-12-30'
         assert widgets[0].value_has_changed is True
         assert widgets[0].original_value == '2025-12-31'
+
+
+@pytest.mark.parametrize(
+    'required_field, expected_border_sub_title',
+    [
+        (True, '(*)'),
+        (False, None),
+    ],
+)
+@patch('jiratui.widgets.work_item_details.factory._uses_cloud_api')
+@pytest.mark.asyncio
+async def test_create_dynamic_widgets_custom_field_sprint_selection_using_cloud_api_without_current_sprint(
+    uses_cloud_api_mock,
+    required_field: bool,
+    expected_border_sub_title: str | None,
+    work_item: JiraIssue,
+    app: JiraApp,
+):
+    # GIVEN
+    uses_cloud_api_mock.return_value = True
+    work_item.edit_meta['fields'] = {
+        'customfield_10020': {
+            'required': required_field,
+            'schema': {
+                'type': 'array',
+                'items': 'json',
+                'custom': 'com.pyxis.greenhopper.jira:gh-sprint',
+                'customId': 10020,
+            },
+            'name': 'Sprint',
+            'key': 'customfield_10020',
+            'hasDefaultValue': False,
+            'operations': ['set'],
+            'fieldId': 'customfield_10020',
+        }
+    }
+    work_item.custom_fields['customfield_10020'] = []
+    # WHEN
+    async with app.run_test():
+        widgets = create_dynamic_widgets_for_updating_work_item(work_item)
+        # THEN
+        assert len(widgets) == 1
+        assert isinstance(widgets[0], SprintSelectionWidget)
+        widget: SprintSelectionWidget = widgets[0]
+        assert widget.id == 'customfield_10020'
+        assert widget.original_value is None
+        assert widget.disabled is False
+        assert widget.get_value_for_update() is None
+        assert widget.selection is None
+        assert widget.border_subtitle == expected_border_sub_title
+        assert widget.options == []
+
+
+@pytest.mark.parametrize(
+    'required_field, expected_border_sub_title',
+    [
+        (True, '(*)'),
+        (False, None),
+    ],
+)
+@patch('jiratui.widgets.work_item_details.factory._uses_cloud_api')
+@pytest.mark.asyncio
+async def test_create_dynamic_widgets_custom_field_sprint_selection_using_cloud_api_with_current_sprint(
+    uses_cloud_api_mock,
+    required_field: bool,
+    expected_border_sub_title: str | None,
+    work_item: JiraIssue,
+    app: JiraApp,
+):
+    # GIVEN
+    uses_cloud_api_mock.return_value = True
+    work_item.edit_meta['fields'] = {
+        'customfield_10020': {
+            'required': required_field,
+            'schema': {
+                'type': 'array',
+                'items': 'json',
+                'custom': 'com.pyxis.greenhopper.jira:gh-sprint',
+                'customId': 10020,
+            },
+            'name': 'Sprint',
+            'key': 'customfield_10020',
+            'hasDefaultValue': False,
+            'operations': ['set'],
+            'fieldId': 'customfield_10020',
+        }
+    }
+    # WHEN
+    async with app.run_test():
+        widgets = create_dynamic_widgets_for_updating_work_item(work_item)
+        # THEN
+        assert len(widgets) == 1
+        assert isinstance(widgets[0], SprintSelectionWidget)
+        widget: SprintSelectionWidget = widgets[0]
+        assert widget.id == 'customfield_10020'
+        assert widget.original_value == '5'
+        assert widget.disabled is False
+        assert widget.get_value_for_update() == 5
+        assert widget.selection == '5'
+        assert widget.border_subtitle == expected_border_sub_title
+        assert widget.options == [('(active) This Sprint', '5')]
+
+
+@patch('jiratui.widgets.work_item_details.factory._uses_cloud_api')
+@pytest.mark.asyncio
+async def test_create_dynamic_widgets_custom_field_sprint_selection_without_using_cloud_api(
+    uses_cloud_api_mock,
+    work_item: JiraIssue,
+    app: JiraApp,
+):
+    # GIVEN
+    uses_cloud_api_mock.return_value = False
+    work_item.edit_meta['fields'] = {
+        'customfield_10020': {
+            'required': False,
+            'schema': {
+                'type': 'array',
+                'items': 'json',
+                'custom': 'com.pyxis.greenhopper.jira:gh-sprint',
+                'customId': 10020,
+            },
+            'name': 'Sprint',
+            'key': 'customfield_10020',
+            'hasDefaultValue': False,
+            'operations': ['set'],
+            'fieldId': 'customfield_10020',
+        }
+    }
+
+    # WHEN
+    async with app.run_test():
+        widgets = create_dynamic_widgets_for_updating_work_item(work_item)
+        # THEN
+        assert len(widgets) == 1
+        assert isinstance(widgets[0], IssueSprintField)
+        widget: IssueSprintField = widgets[0]
+        assert widget.value == 'This Sprint'
+        assert widget.disabled is True
+        assert widget.border_subtitle is None
+        assert widget.border_title == 'Sprint'
+
+
+@pytest.mark.parametrize(
+    ('sprint_value', 'expected_value'),
+    [
+        ('Server Sprint', 'Server Sprint'),
+        (['Server Sprint'], 'Server Sprint'),
+        (
+            [
+                'com.atlassian.greenhopper.service.sprint.Sprint@4c101cbb['
+                'id=2504,rapidViewId=1082,state=ACTIVE,name=Server Sprint,'
+                'startDate=2026-09-01T09:00:00.000Z,endDate=2026-09-15T09:00:00.000Z,'
+                'completeDate=<null>,sequence=2483,goal=<null>]'
+            ],
+            'Server Sprint',
+        ),
+        (
+            'com.atlassian.greenhopper.service.sprint.Sprint@4c101cbb['
+            'id=2504,rapidViewId=1082,state=ACTIVE,name=Backend, Q3,'
+            'startDate=2026-09-01T09:00:00.000Z,endDate=2026-09-15T09:00:00.000Z,'
+            'completeDate=<null>,sequence=2483,goal=<null>]',
+            'Backend, Q3',
+        ),
+        (
+            'com.atlassian.greenhopper.service.sprint.Sprint@4c101cbb['
+            'id=2504,state=ACTIVE,name=Server Sprint,rapidViewId=1082,'
+            'startDate=2026-09-01T09:00:00.000Z,endDate=2026-09-15T09:00:00.000Z,'
+            'completeDate=<null>,sequence=2483,goal=<null>]',
+            'Server Sprint',
+        ),
+    ],
+)
+@patch('jiratui.widgets.work_item_details.factory._uses_cloud_api')
+@pytest.mark.asyncio
+async def test_create_dynamic_widgets_server_sprint_as_string(
+    uses_cloud_api_mock,
+    sprint_value: str | list[str],
+    expected_value: str,
+    work_item: JiraIssue,
+    app: JiraApp,
+):
+    uses_cloud_api_mock.return_value = False
+    work_item.edit_meta['fields'] = {
+        'customfield_10020': {
+            'required': False,
+            'schema': {
+                'type': 'array',
+                'items': 'json',
+                'custom': 'com.pyxis.greenhopper.jira:gh-sprint',
+                'customId': 10020,
+            },
+            'name': 'Sprint',
+            'key': 'customfield_10020',
+            'operations': ['set'],
+            'fieldId': 'customfield_10020',
+        }
+    }
+    work_item.custom_fields['customfield_10020'] = sprint_value
+
+    async with app.run_test():
+        widgets = create_dynamic_widgets_for_updating_work_item(work_item)
+
+        assert len(widgets) == 1
+        assert isinstance(widgets[0], IssueSprintField)
+        assert widgets[0].value == expected_value
+
+
+TEAM_FIELD_EDIT_METADATA = {
+    'required': False,
+    'schema': {
+        'type': 'team',
+        'custom': 'com.atlassian.jira.plugin.system.customfieldtypes:atlassian-team',
+        'customId': 10001,
+        'configuration': {'com.atlassian.jira.plugin.system.customfieldtypes:atlassian-team': True},
+    },
+    'name': 'Team',
+    'key': 'customfield_10001',
+    'operations': ['set'],
+}
+
+
+@patch('jiratui.widgets.work_item_details.factory._uses_cloud_api')
+@pytest.mark.asyncio
+async def test_create_dynamic_widgets_custom_field_team_selection_with_current_team(
+    uses_cloud_api_mock, work_item: JiraIssue, app: JiraApp
+):
+    # GIVEN
+    uses_cloud_api_mock.return_value = True
+    work_item.edit_meta['fields'] = {'customfield_10001': TEAM_FIELD_EDIT_METADATA}
+    work_item.custom_fields['customfield_10001'] = {
+        'id': '36885b3c-1bf0-4f85-a357-c5b858c31de4',
+        'name': 'Some Team',
+        'title': 'Some Team',
+    }
+    # WHEN
+    async with app.run_test():
+        widgets = create_dynamic_widgets_for_updating_work_item(work_item)
+        # THEN
+        assert len(widgets) == 1
+        widget = widgets[0]
+        assert isinstance(widget, TeamSelectionWidget)
+        assert widget.id == 'customfield_10001'
+        assert widget.custom_id == 10001
+        assert widget.original_value == '36885b3c-1bf0-4f85-a357-c5b858c31de4'
+        assert widget.options == [('Some Team', '36885b3c-1bf0-4f85-a357-c5b858c31de4')]
+        assert widget.value_has_changed is False
+        widget.clear()
+        assert widget.value_has_changed is True
+        assert widget.get_value_for_update() is None
+
+
+@patch('jiratui.widgets.work_item_details.factory._uses_cloud_api')
+@pytest.mark.asyncio
+async def test_create_dynamic_widgets_custom_field_team_selection_without_current_team(
+    uses_cloud_api_mock, work_item: JiraIssue, app: JiraApp
+):
+    # GIVEN
+    uses_cloud_api_mock.return_value = True
+    work_item.edit_meta['fields'] = {'customfield_10001': TEAM_FIELD_EDIT_METADATA}
+    work_item.custom_fields['customfield_10001'] = None
+    # WHEN
+    async with app.run_test():
+        widgets = create_dynamic_widgets_for_updating_work_item(work_item)
+        # THEN
+        assert len(widgets) == 1
+        widget = widgets[0]
+        assert isinstance(widget, TeamSelectionWidget)
+        assert widget.original_value is None
+        assert widget.options == []
+        assert widget.value_has_changed is False
+        assert widget.get_value_for_update() is None
+
+
+@patch('jiratui.widgets.work_item_details.factory._uses_cloud_api')
+@pytest.mark.asyncio
+async def test_create_dynamic_widgets_custom_field_team_without_using_cloud_api(
+    uses_cloud_api_mock, work_item: JiraIssue, app: JiraApp
+):
+    # GIVEN
+    uses_cloud_api_mock.return_value = False
+    work_item.edit_meta['fields'] = {'customfield_10001': TEAM_FIELD_EDIT_METADATA}
+    # WHEN
+    async with app.run_test():
+        widgets = create_dynamic_widgets_for_updating_work_item(work_item)
+        # THEN
+        assert widgets == []

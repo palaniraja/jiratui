@@ -24,6 +24,7 @@ def app() -> JiraApp:
         cloud=True,
         ssl=None,
         use_bearer_authentication=False,
+        use_cert_authentication=False,
         ignore_users_without_email=True,
         default_project_key_or_id=None,
         active_sprint_on_startup=False,
@@ -44,6 +45,7 @@ def app() -> JiraApp:
         show_keybinding_hints=False,
         enable_recent_history=False,
         enable_goto=False,
+        search_results_columns=None,
     )
     app = JiraApp(config_mock)
     app.api = APIController(config_mock)
