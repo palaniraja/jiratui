@@ -345,7 +345,8 @@ class IssueCommentsWidget(Actionable, VerticalScroll, inherit_bindings=False):  
                 key=lambda x: x.updated if x.updated else datetime.today().date(), reverse=True
             )
             widget: ReadOnlyADFMarkdownTextAreaWidget | ReadOnlyPlainTextTextAreaWidget | Static
-            for comment in comments_list:
+            config = self.app.config
+            for index, comment in enumerate(comments_list):
                 web_links: list[Link] = []
                 if comment.rich_text_value_is_empty(comment.body):  # type:ignore[arg-type]
                     widget = Static('There is no "Comment" set.', classes='tip')
@@ -389,6 +390,8 @@ class IssueCommentsWidget(Actionable, VerticalScroll, inherit_bindings=False):  
                         Rule(classes='rule-horizontal-compact-70'),
                         *collapsible_child_widgets,
                         title=Text(comment.short_metadata()),
+                        collapsed=config.comments_collapsed_by_default
+                        and index >= config.comments_open_by_default_count,
                         work_item_key=self._work_item_key,
                         comment_id=comment.id,
                     )

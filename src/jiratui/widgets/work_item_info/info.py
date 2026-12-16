@@ -333,6 +333,8 @@ class WorkItemInfoContainer(Vertical):
                     if web_links:
                         await pane.mount(WebLinksCollapsible(WebLinksDataTable(web_links)))
                     await pane.mount(widget)
+                if widgets and work_item.rich_text_value_is_empty(work_item.description):
+                    self.info_tabbed_content.active = f'pane-{widgets[0].jira_field_key}'
 
             self.work_item_info_content_container.display = True
 

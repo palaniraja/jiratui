@@ -135,6 +135,8 @@ class ApplicationConfiguration(BaseSettings):
     """When this is `True` (default) the application will fetch the attachments of a work item after an attachment is
     deleted from the list of attachments. This makes the data more accurate but slower due to the extra request. When
     this is False the list of attachments is updated in place."""
+    comments_collapsed_by_default: bool = True
+    comments_open_by_default_count: int = 1
     fetch_comments_on_delete: bool = True
     """When this is `True` (default) the application will fetch the comments of a work item after a comment is
     deleted from the list of comments. This makes the data more accurate but slower due to the extra request. When
@@ -213,12 +215,15 @@ class ApplicationConfiguration(BaseSettings):
     search items by summary and description fields."""
     ssl: SSLConfiguration | None = Field(default=None)
     """SSL configuration for client-side certificates and CA bundle."""
-    search_results_default_order: WorkItemsSearchOrderBy = WorkItemsSearchOrderBy.CREATED_DESC
+    search_results_default_order: WorkItemsSearchOrderBy = WorkItemsSearchOrderBy.UPDATED_DESC
     """The default order for search results. Accepts values from [WorkItemsSearchOrderBy](#jiratui.models.WorkItemsSearchOrderBy) enum: `CREATED_ASC`,
-    `CREATED_DESC`, `PRIORITY_ASC`, `PRIORITY_DESC`, `KEY_ASC`, `KEY_DESC`."""
-    search_results_columns: list[str] | None = None
+    `CREATED_DESC`, `UPDATED_ASC`, `UPDATED_DESC`, `PRIORITY_ASC`, `PRIORITY_DESC`, `KEY_ASC`, `KEY_DESC`."""
+    search_results_summary_max_lines: int = 3
+    search_results_columns: list[str] | None = ['status', 'details']
     """The columns you want to see in the search results.
-    The columns supported are: `status`, `issuetype`, `parent`, `assignee`, `reporter`, `summary`. If none is provided
+    The columns supported are: `status`, `issuetype`, `parent`, `assignee`, `reporter`, `summary`,
+    `priority`, `created`, `updated`, `duedate`, `details`. Selecting `summary`, `assignee`, and `updated`
+    together displays them in a single multiline `details` column. If explicitly set to null
     then the default list of columns will be: `key`, `status`, `issuetype`, `parent', `summary`.
     """
     git_repositories: dict | None = None

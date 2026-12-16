@@ -147,6 +147,15 @@ async def test_search_results_table_with_user_defined_column(
             'Type',
         ]
 
+        app.config.search_results_columns = ['key', 'status', 'updated', 'summary', 'assignee']
+        app.config.search_results_summary_max_lines = 3
+        app.config.search_results_truncate_work_item_summary = 10
+        table = main_screen.search_results_table
+        jira_issues[0].summary = 'first line second'
+        table.watch_search_results(JiraIssueSearchResponse(issues=jira_issues))
+        assert [str(c.label) for c in table.columns.values()] == ['#', 'Key', 'Status', 'Details']
+        assert table.get_row_at(0)[3].plain.startswith('first line\nsecond\n\n')
+
 
 @patch('jiratui.widgets.screen.MainScreen.search_issues')
 @patch('jiratui.widgets.screen.MainScreen.fetch_statuses')

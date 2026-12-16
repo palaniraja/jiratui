@@ -12,6 +12,11 @@ class SearchFieldId(Enum):
     SUMMARY = 'summary'
     ASSIGNEE = 'assignee'
     REPORTER = 'reporter'
+    PRIORITY = 'priority'
+    CREATED = 'created'
+    UPDATED = 'updated'
+    DUE_DATE = 'duedate'
+    DETAILS = 'details'
 
 
 DEFAULT_WORK_ITEM_SEARCH_FIELDS = [
@@ -30,6 +35,11 @@ SUPPORTED_USER_DEFINED_WORK_ITEM_SEARCH_FIELDS = {
     SearchFieldId.ASSIGNEE.value,
     SearchFieldId.REPORTER.value,
     SearchFieldId.SUMMARY.value,
+    SearchFieldId.PRIORITY.value,
+    SearchFieldId.CREATED.value,
+    SearchFieldId.UPDATED.value,
+    SearchFieldId.DUE_DATE.value,
+    SearchFieldId.DETAILS.value,
 }
 
 MAP_WORK_ITEM_SEARCH_FIELD_TO_SEARCH_RESULTS_COLUMNS = {
@@ -41,6 +51,11 @@ MAP_WORK_ITEM_SEARCH_FIELD_TO_SEARCH_RESULTS_COLUMNS = {
     SearchFieldId.PARENT.value: 'Parent',
     SearchFieldId.ASSIGNEE.value: 'Assignee',
     SearchFieldId.REPORTER.value: 'Reporter',
+    SearchFieldId.PRIORITY.value: 'Priority',
+    SearchFieldId.CREATED.value: 'Created',
+    SearchFieldId.UPDATED.value: 'Updated',
+    SearchFieldId.DUE_DATE.value: 'Due Date',
+    SearchFieldId.DETAILS.value: 'Details',
 }
 
 
@@ -62,14 +77,32 @@ def get_work_item_search_fields(search_results_columns: list[str]) -> list[str]:
         return DEFAULT_WORK_ITEM_SEARCH_FIELDS
     user_defined_fields: list[str] = []
     for column in search_results_columns:
+        column = {'type': 'issuetype', 'due_date': 'duedate'}.get(column, column)
         if (
             column
             and (cleaned := column.strip())
             and cleaned.lower() in SUPPORTED_USER_DEFINED_WORK_ITEM_SEARCH_FIELDS
         ):
             user_defined_fields.append(cleaned.lower())
+    grouped = {'summary', 'assignee', 'updated'}
+    if grouped.issubset(user_defined_fields):
+        user_defined_fields = [f for f in user_defined_fields if f not in grouped | {'details'}]
+        user_defined_fields.append('details')
     # we always need to ask for id and key; id and key are used for operations in the app
     return [SearchFieldId.ID.value, SearchFieldId.KEY.value] + user_defined_fields
+
+
+def get_search_api_fields(columns: list[str] | None) -> list[str]:
+    fields = get_work_item_search_fields(columns or [])
+    if 'details' not in fields:
+        return fields
+    return list(
+        dict.fromkeys(
+            DEFAULT_WORK_ITEM_SEARCH_FIELDS
+            + ['assignee', 'updated']
+            + [f for f in fields if f != 'details']
+        )
+    )
 
 
 def get_work_item_search_results_table_columns(search_results_columns: list[str]) -> list[str]:

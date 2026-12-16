@@ -1,6 +1,7 @@
 """This module contains widgets for implementing work item search functionality."""
 
 from dataclasses import dataclass
+import textwrap
 from typing import cast
 
 from rich.text import Text
@@ -16,6 +17,7 @@ from jiratui.actions.constants import SupportedActions
 from jiratui.actions.keys import get_application_key_bindings
 from jiratui.api_controller.controller import APIControllerResponse
 from jiratui.models import JiraIssue, JiraIssueSearchResponse
+from jiratui.utils.dates import format_relative_time
 from jiratui.utils.search import (
     MAP_WORK_ITEM_SEARCH_FIELD_TO_SEARCH_RESULTS_COLUMNS,
     SearchFieldId,
@@ -223,6 +225,41 @@ class IssuesSearchResultsTable(Actionable, DataTable, inherit_bindings=False):  
     def get_initial_results_set(self) -> JiraIssueSearchResponse | None:
         return self._initial_results_set
 
+    @property
+    def summary_max_lines(self) -> int:
+        return max(1, self.app.config.search_results_summary_max_lines)
+
+    def _build_summary_cell(self, issue: JiraIssue, default_width: int) -> Text:
+        summary_width = self.app.config.search_results_truncate_work_item_summary or default_width
+        summary_width = max(10, summary_width)
+        wrapped = textwrap.wrap(
+            issue.cleaned_summary(),
+            width=summary_width,
+            max_lines=self.summary_max_lines,
+            placeholder='...',
+        )
+        return Text('\n'.join(wrapped))
+
+    def _build_grouped_details_cell(self, issue: JiraIssue, default_width: int) -> Text:
+        summary_text = self._build_summary_cell(issue, default_width)
+        assignee_line = issue.assignee_display_name or '-'
+
+        details = Text()
+        details.append_text(summary_text)
+        details.append('\n')
+        details.append('\n')
+        details.append(assignee_line, style='cyan')
+        details.append('\n')
+        if issue.updated:
+            details.append(issue.updated.strftime('%Y-%m-%d %H:%M'))
+            if relative := format_relative_time(issue.updated):
+                details.append(' (')
+                details.append(relative, style='yellow')
+                details.append(')')
+        else:
+            details.append('Not updated')
+        return details
+
     def watch_search_results(self, response: JiraIssueSearchResponse | None = None) -> None:
         """Watches the content of a reactive attribute that contains the details of the work item selected by the user.
 
@@ -254,7 +291,9 @@ class IssuesSearchResultsTable(Actionable, DataTable, inherit_bindings=False):  
             self.app.config.search_results_columns  # type:ignore[attr-defined]
         )
         self.add_column(label='#', key='index')
-        for column in sorted(columns):
+        if 'Details' not in columns:
+            columns.sort()
+        for column in columns:
             self.add_column(label=column, key=column)
 
         work_item_search_fields: list[str] = get_work_item_search_fields(
@@ -266,7 +305,8 @@ class IssuesSearchResultsTable(Actionable, DataTable, inherit_bindings=False):  
             cells = self._build_row_for_work_item(
                 issue, work_item_search_fields, maximum_summary_column_width
             )
-            self.add_row(*[index + 1, *cells], key=f'{issue.id}#{issue.key}')
+            height = self.summary_max_lines + 3 if 'Details' in columns else 1
+            self.add_row(index + 1, *cells, key=f'{issue.id}#{issue.key}', height=height)
 
     def _build_row_for_work_item(
         self, item: JiraIssue, work_item_search_fields: list[str], maximum_summary_column_width: int
@@ -295,10 +335,24 @@ class IssuesSearchResultsTable(Actionable, DataTable, inherit_bindings=False):  
                         or maximum_summary_column_width
                     )
                 )
+            elif field_name == SearchFieldId.DETAILS.value:
+                cells[column_name] = self._build_grouped_details_cell(
+                    item, maximum_summary_column_width
+                )
+            elif field_name == SearchFieldId.PRIORITY.value:
+                cells[column_name] = item.priority_name
+            elif field_name == SearchFieldId.CREATED.value:
+                cells[column_name] = item.created_on
+            elif field_name == SearchFieldId.UPDATED.value:
+                cells[column_name] = item.updated_on
+            elif field_name == SearchFieldId.DUE_DATE.value:
+                cells[column_name] = item.display_due_date
             elif field_name == SearchFieldId.ASSIGNEE.value:
                 cells[column_name] = item.show_assignee(10)
             elif field_name == SearchFieldId.REPORTER.value:
                 cells[column_name] = item.show_reporter(10)
+        if 'Details' in cells:
+            return list(cells.values())
         return [value for key, value in sorted(cells.items())]
 
     def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:

@@ -215,6 +215,8 @@ async def test_sets_comments(mock_configuration, app):
         assert isinstance(widget.children[0], CommentCollapsible)
         assert widget.children[0]._comment_id == '1'
         assert widget.children[0]._work_item_key == 'WI-1'
+        assert not widget.children[0].collapsed
+        assert widget.children[1].collapsed
         assert widget.children[1]._comment_id == '2'
         assert widget.children[1]._work_item_key == 'WI-1'
 

@@ -82,6 +82,8 @@ class WorkItemsSearchOrderBy(enum.Enum):
     """Sort the work items by key in ascending order."""
     KEY_DESC = 'key desc'
     """Sort the work items by key in descending order."""
+    UPDATED_ASC = 'updated asc'
+    UPDATED_DESC = 'updated desc'
 
     @classmethod
     def to_choices(cls):

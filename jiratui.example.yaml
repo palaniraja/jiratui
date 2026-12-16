@@ -16,7 +16,7 @@ ssl:
 # application settings
 jira_base_url: https://<my-organization>.atlassian.net
 jira_account_id: null
-search_results_per_page: 50
+search_results_per_page: 65
 search_issues_default_day_interval: 15
 show_issue_web_links: true
 ignore_users_without_email: true
@@ -49,12 +49,16 @@ search_results_page_filtering_enabled: true
 search_results_page_filtering_minimum_term_length: 3
 full_text_search_minimum_term_length: 3
 enable_advanced_full_text_search: true
-search_results_default_order: 'created desc'
+search_results_default_order: 'updated desc'
+search_results_columns: [status, details]
+search_results_summary_max_lines: 3
+comments_collapsed_by_default: true
+comments_open_by_default_count: 1
 git_repositories:
   1:
     name: 'My Cool Project'
     path: '/projects/my-cool-project/.git'
-search_on_startup: false
+search_on_startup: true
 enable_updating_additional_fields: false
 update_additional_fields_ignore_ids: null
 enable_creating_additional_fields: false

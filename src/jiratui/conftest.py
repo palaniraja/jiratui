@@ -202,6 +202,8 @@ def app():
         enable_recent_history=False,
         enable_goto=False,
         search_results_columns=None,
+        comments_collapsed_by_default=True,
+        comments_open_by_default_count=1,
         show_favourite_filters_in_jql_editor=False,
     )
     app = JiraApp(config_mock)

@@ -1377,6 +1377,7 @@ WorkItemWorkLogScreen > Vertical {
 }
 
 WorkLogCollapsible {
+    margin-bottom: 1;
     border: round $primary;
     background: transparent;
     padding-bottom: 0;

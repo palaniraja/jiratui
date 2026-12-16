@@ -26,7 +26,7 @@ from jiratui.models import (
 )
 from jiratui.utils.history import HistoryEntry
 from jiratui.utils.logging import JiraTUILogger
-from jiratui.utils.search import build_jql_query, get_work_item_search_fields
+from jiratui.utils.search import build_jql_query, get_search_api_fields
 from jiratui.utils.ui_actions import Actionable, UIAction
 from jiratui.utils.urls import build_external_url_for_issue
 from jiratui.widgets.attachments.attachments import IssueAttachmentsWidget, WorkItemAttachments
@@ -949,7 +949,7 @@ class MainScreen(Actionable, Screen):
                 next_page_token=next_page_token,
                 limit=self.app.config.search_results_per_page,  # type:ignore[attr-defined]
                 order_by=order_by,
-                fields=get_work_item_search_fields(
+                fields=get_search_api_fields(
                     self.app.config.search_results_columns  # type:ignore[attr-defined]
                 ),
             )
@@ -966,7 +966,7 @@ class MainScreen(Actionable, Screen):
                 page=page,
                 limit=self.app.config.search_results_per_page,  # type:ignore[attr-defined]
                 order_by=order_by,
-                fields=get_work_item_search_fields(
+                fields=get_search_api_fields(
                     self.app.config.search_results_columns  # type:ignore[attr-defined]
                 ),
             )
