@@ -5,7 +5,47 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [unreleased]
+## [1.21.0] 2026-11-21
+
+### Added
+
+- Pressing `escape` in the main screen unfocus the widget currently focused. In https://github.com/whyisdifficult/jiratui/pull/406
+
+### Minor Improvements
+
+- Add `textual-speedups`. In https://github.com/whyisdifficult/jiratui/pull/406
+
+## [1.20.0] 2026-11-14
+
+### Added
+
+- Add support for voting and watching issues. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/404
+
+### Minor Improvements
+
+- Bump `gitpython` to `3.2.1`. https://github.com/whyisdifficult/jiratui/pull/404
+- Bump `python-dateutil` to `4.0.0`. https://github.com/whyisdifficult/jiratui/pull/404
+
+## [1.19.0] 2026-11-08
+
+### Added
+
+- Add support for a context menu to execute commands on work items. By [@davidferlay](https://github.com/davidferlay) in https://github.com/whyisdifficult/jiratui/pull/401
+- Add support for cloning work items in the UI. By [@davidferlay](https://github.com/davidferlay) in https://github.com/whyisdifficult/jiratui/pull/401
+- Add support for archiving work items in the UI. This is only supported in Jira Cloud instances. By [@davidferlay](https://github.com/davidferlay) in https://github.com/whyisdifficult/jiratui/pull/401
+
+### Minor Improvements
+
+- Remove dependency `urllib3`. By [@booxter](https://github.com/booxter) in https://github.com/whyisdifficult/jiratui/pull/402
+
+### Bug Fixes
+
+- Jira DC: the assignee autocomplete ignored the search term because `user/assignable/search` was called with the
+Cloud-only `query` parameter instead of `username`. Users returned by this endpoint are now also identified by their
+username (`name`), as Jira DC users have no `accountId`.
+Fixes https://github.com/whyisdifficult/jiratui/issues/397. By [@davidferlay](https://github.com/davidferlay) in https://github.com/whyisdifficult/jiratui/pull/398
+
+## [1.18.0] 2026-10-15
 
 ### Added
 
@@ -16,6 +56,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - When updating a work item, the `SelectWidget` instances created dynamically do not show the currently selected
 option; when the option is not `NULL`. To solve the app will set the options and set the currently selected value AFTER
 the widget is mounted. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/384
+
+### Minor Improvements
+
+- Refactor mounting of `SelectWidget` instances when editing a work item. By [@whyisdifficult](https://github.com/whyisdifficult) in https://github.com/whyisdifficult/jiratui/pull/385
 
 ## [1.17.0] 2026-10-10
 

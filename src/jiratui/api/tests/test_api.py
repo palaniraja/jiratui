@@ -397,6 +397,27 @@ async def test_user_assignable_search_with_multiple_parameters(jira_api: JiraAPI
 
 @pytest.mark.asyncio
 @respx.mock
+async def test_user_assignable_search_with_jira_dc_api(jira_api_dc: JiraDataCenterAPI):
+    # GIVEN
+    route = respx.get(get_url_pattern('user/assignable/search'))
+    route.mock(
+        return_value=httpx.Response(
+            200,
+            json=load_json_response(__file__, 'assignable_users_search.json'),
+        )
+    )
+
+    # WHEN
+    await jira_api_dc.user_assignable_search('P1', query='q')
+    # THEN
+    request_url = str(route.calls.last.request.url)
+    assert 'username=q' in request_url
+    assert 'query=' not in request_url
+    assert 'project=P1' in request_url
+
+
+@pytest.mark.asyncio
+@respx.mock
 async def test_user_assignable_multi_projects_with_multiple_parameters(jira_api: JiraAPI):
     # GIVEN
     route = respx.get(get_url_pattern('user/assignable/multiProjectSearch'))
@@ -3900,3 +3921,246 @@ async def test_issue_picker_without_project_without_current_issue_key(jira_api: 
             }
         ]
     }
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_archive_issue(jira_api: JiraAPI):
+    # GIVEN
+    route = respx.put(get_url_pattern('issue/archive'))
+    route.mock(return_value=httpx.Response(200, json={'errors': {}, 'numberOfIssuesUpdated': 1}))
+    # WHEN
+    result = await jira_api.archive_work_item('task-1')
+    # THEN
+    assert route.calls.last.request.url.path == '/rest/api/3/issue/archive'
+    assert json.loads(route.calls.last.request.content) == {'issueIdsOrKeys': ['task-1']}
+    assert result == {'numberOfIssuesUpdated': 1, 'errors': {}}
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_unarchive_issue(jira_api: JiraAPI):
+    # GIVEN
+    route = respx.put(get_url_pattern('issue/unarchive'))
+    route.mock(return_value=httpx.Response(200, json={'errors': {}, 'numberOfIssuesUpdated': 1}))
+    # WHEN
+    result = await jira_api.unarchive_work_item('task-1')
+    # THEN
+    assert route.calls.last.request.url.path == '/rest/api/3/issue/unarchive'
+    assert json.loads(route.calls.last.request.content) == {'issueIdsOrKeys': ['task-1']}
+    assert result == {'numberOfIssuesUpdated': 1, 'errors': {}}
+
+
+@pytest.mark.asyncio
+async def test_archive_issue_not_supported_in_jira_dc(jira_api_dc: JiraDataCenterAPI):
+    # WHEN/THEN
+    with pytest.raises(
+        NotImplementedError, match='Archiving work items is not supported by Jira DC installations.'
+    ):
+        await jira_api_dc.archive_work_item('task-1')
+
+
+@pytest.mark.asyncio
+async def test_unarchive_issue_not_supported_in_jira_dc(jira_api_dc: JiraDataCenterAPI):
+    # WHEN/THEN
+    with pytest.raises(
+        NotImplementedError,
+        match='Unarchiving work items is not supported by Jira DC installations.',
+    ):
+        await jira_api_dc.unarchive_work_item('task-1')
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_vote_issue(jira_api: JiraAPI):
+    # GIVEN
+    route = respx.post(get_url_pattern('issue/1/votes'))
+    route.mock(return_value=httpx.Response(204))
+    # WHEN
+    await jira_api.add_work_item_vote('1')
+    # THEN
+    assert route.calls.last.request.url.path == '/rest/api/3/issue/1/votes'
+
+
+@pytest.mark.asyncio
+async def test_vote_issue_not_supported_in_jira_dc(jira_api_dc: JiraDataCenterAPI):
+    # WHEN/THEN
+    with pytest.raises(
+        NotImplementedError, match='Voting is not supported by Jira DC installations.'
+    ):
+        await jira_api_dc.add_work_item_vote('1')
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_delete_work_item_vote(jira_api: JiraAPI):
+    # GIVEN
+    route = respx.delete(get_url_pattern('issue/1/votes'))
+    route.mock(return_value=httpx.Response(204))
+    # WHEN
+    result = await jira_api.delete_work_item_vote('1')
+    # THEN
+    assert result is True
+    assert route.calls.last.request.url.path == '/rest/api/3/issue/1/votes'
+
+
+@pytest.mark.asyncio
+async def test_delete_work_item_vote_not_supported_in_jira_dc(jira_api_dc: JiraDataCenterAPI):
+    # WHEN/THEN
+    with pytest.raises(
+        NotImplementedError, match='Voting is not supported by Jira DC installations.'
+    ):
+        await jira_api_dc.delete_work_item_vote('1')
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_add_watcher(jira_api: JiraAPI):
+    # GIVEN
+    route = respx.post(get_url_pattern('issue/1/watchers'))
+    route.mock(return_value=httpx.Response(204))
+    # WHEN
+    await jira_api.add_watcher('1', '2')
+    # THEN
+    assert route.calls.last.request.url.path == '/rest/api/3/issue/1/watchers'
+    assert json.loads(route.calls.last.request.content) == '2'
+
+
+@pytest.mark.asyncio
+async def test_add_watcher_not_supported_in_jira_dc(jira_api_dc: JiraDataCenterAPI):
+    # WHEN/THEN
+    with pytest.raises(
+        NotImplementedError, match='Watching work items is not supported by Jira DC installations.'
+    ):
+        await jira_api_dc.add_watcher('1', '2')
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_delete_watcher(jira_api: JiraAPI):
+    # GIVEN
+    route = respx.delete(get_url_pattern('issue/1/watchers'))
+    route.mock(return_value=httpx.Response(204))
+    # WHEN
+    result = await jira_api.delete_watcher('1', '2')
+    # THEN
+    assert result == {}
+    assert route.calls.last.request.url.path == '/rest/api/3/issue/1/watchers'
+    assert route.calls.last.request.url.params.get('accountId') == '2'
+
+
+@pytest.mark.asyncio
+async def test_delete_watcher_not_supported_in_jira_dc(jira_api_dc: JiraDataCenterAPI):
+    # WHEN/THEN
+    with pytest.raises(
+        NotImplementedError, match='Watching work items is not supported by Jira DC installations.'
+    ):
+        await jira_api_dc.delete_watcher('1', '2')
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_retrieve_work_item_votes(jira_api: JiraAPI):
+    # GIVEN
+    route = respx.get(get_url_pattern('issue/1/votes'))
+    route.mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                'hasVoted': True,
+                'self': 'https://your-domain.atlassian.net/rest/api/issue/MKY-1/votes',
+                'voters': [
+                    {
+                        'accountId': '5b10a2844c20165700ede21g',
+                        'accountType': 'atlassian',
+                        'active': False,
+                        'displayName': 'Bart',
+                        'key': '',
+                        'name': '',
+                        'self': 'https://your-domain.atlassian.net/rest/api/3/user?accountId=5b10a2844c20165700ede21g',
+                    }
+                ],
+                'votes': 24,
+            },
+        )
+    )
+    # WHEN
+    result = await jira_api.retrieve_work_item_votes('1')
+    # THEN
+    assert result == {
+        'hasVoted': True,
+        'self': 'https://your-domain.atlassian.net/rest/api/issue/MKY-1/votes',
+        'voters': [
+            {
+                'accountId': '5b10a2844c20165700ede21g',
+                'accountType': 'atlassian',
+                'active': False,
+                'displayName': 'Bart',
+                'key': '',
+                'name': '',
+                'self': 'https://your-domain.atlassian.net/rest/api/3/user?accountId=5b10a2844c20165700ede21g',
+            }
+        ],
+        'votes': 24,
+    }
+    assert route.calls.last.request.url.path == '/rest/api/3/issue/1/votes'
+
+
+@pytest.mark.asyncio
+async def test_retrieve_work_item_votes_not_supported_in_jira_dc(jira_api_dc: JiraDataCenterAPI):
+    # WHEN/THEN
+    with pytest.raises(
+        NotImplementedError, match='Voting is not supported by Jira DC installations.'
+    ):
+        await jira_api_dc.retrieve_work_item_votes('1')
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_retrieve_work_item_watchers(jira_api: JiraAPI):
+    # GIVEN
+    route = respx.get(get_url_pattern('issue/1/watchers'))
+    route.mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                'isWatching': False,
+                'self': 'https://your-domain.atlassian.net/rest/api/3/issue/EX-1/watchers',
+                'watchCount': 1,
+                'watchers': [
+                    {
+                        'accountId': '5b10a2844c20165700ede21g',
+                        'active': False,
+                        'displayName': 'Bart',
+                        'self': 'https://your-domain.atlassian.net/rest/api/3/user?accountId=5b10a2844c20165700ede21g',
+                    }
+                ],
+            },
+        )
+    )
+    # WHEN
+    result = await jira_api.retrieve_work_item_watchers('1')
+    # THEN
+    assert result == {
+        'isWatching': False,
+        'self': 'https://your-domain.atlassian.net/rest/api/3/issue/EX-1/watchers',
+        'watchCount': 1,
+        'watchers': [
+            {
+                'accountId': '5b10a2844c20165700ede21g',
+                'active': False,
+                'displayName': 'Bart',
+                'self': 'https://your-domain.atlassian.net/rest/api/3/user?accountId=5b10a2844c20165700ede21g',
+            }
+        ],
+    }
+    assert route.calls.last.request.url.path == '/rest/api/3/issue/1/watchers'
+
+
+@pytest.mark.asyncio
+async def test_retrieve_work_item_watchers_not_supported_in_jira_dc(jira_api_dc: JiraDataCenterAPI):
+    # WHEN/THEN
+    with pytest.raises(
+        NotImplementedError, match='Watching work items is not supported by Jira DC installations.'
+    ):
+        await jira_api_dc.retrieve_work_item_watchers('1')

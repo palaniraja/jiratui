@@ -22,6 +22,7 @@ from jiratui.models import (
     IssueTransition,
     IssueTransitionState,
     IssueType,
+    JiraBaseIssue,
     JiraField,
     JiraFilter,
     JiraGlobalSettings,
@@ -39,6 +40,15 @@ from jiratui.models import (
     PaginatedJiraWorklog,
     Project,
     UpdateWorkItemResponse,
+    Votes,
+    Watchers,
+    WorkItemArchivalErrors,
+    WorkItemArchivalIssueIsSubtaskError,
+    WorkItemArchivalIssuesInArchivedProjectsError,
+    WorkItemArchivalIssuesInUnlicensedProjectsError,
+    WorkItemArchivalIssuesNotFoundError,
+    WorkItemArchivalSyncResponse,
+    WorkItemArchivalUserDoesNotHavePermissionError,
 )
 from jiratui.utils.adf import convert_markdown_to_adf
 from jiratui.utils.mentions import expand_mention_tokens
@@ -877,6 +887,42 @@ async def test_search_users_assignable_to_issue_with_exception(
         offset=0,
         limit=1000,
         query=None,
+    )
+
+
+@pytest.mark.asyncio
+@patch.object(JiraDataCenterAPI, 'user_assignable_search')
+async def test_search_users_assignable_to_issue_for_jira_dc(
+    user_assignable_search_mock: Mock, jira_api_controller_for_jira_dc: APIController
+):
+    # GIVEN
+    # Jira DC users have no accountId; they are identified by their username (name)
+    user_assignable_search_mock.return_value = [
+        {
+            'name': 'jdoe',
+            'key': 'JIRAUSER1',
+            'emailAddress': 'a@a.com',
+            'displayName': 'john',
+            'active': True,
+        },
+    ]
+    # WHEN
+    response = await jira_api_controller_for_jira_dc.search_users_assignable_to_issue(
+        project_id_or_key='p1', query='john'
+    )
+    # THEN
+    assert response == APIControllerResponse(
+        success=True,
+        result=[
+            JiraUser(
+                email='a@a.com',
+                account_id='jdoe',
+                active=True,
+                display_name='john',
+                username='jdoe',
+            ),
+        ],
+        error=None,
     )
 
 
@@ -5570,3 +5616,687 @@ async def test_get_jql_autocomplete_suggestions_with_api_error_response(
     # THEN
     assert response == APIControllerResponse(success=False, error='some error')
     get_jql_autocomplete_suggestions_mock.assert_awaited_once_with(None, None, None, None)
+
+
+@pytest.mark.asyncio
+@patch.object(APIController, 'get_issue')
+async def test_clone_work_item_fails_to_find_source_item(
+    get_issue_mock: AsyncMock, jira_api_controller: APIController
+):
+    # GIVEN
+    get_issue_mock.return_value = APIControllerResponse(success=False, error='testing an error')
+    # WHEN
+    response = await jira_api_controller.clone_work_item('WI-1')
+    # THEN
+    assert response == APIControllerResponse(success=False, error='testing an error')
+    get_issue_mock.assert_awaited_once_with(issue_id_or_key='WI-1')
+
+
+@pytest.mark.asyncio
+@patch.object(APIController, 'create_work_item')
+@patch.object(APIController, 'get_issue')
+async def test_clone_work_item_succeeds(
+    get_issue_mock: AsyncMock,
+    create_work_item_mock: AsyncMock,
+    jira_issues,
+    jira_api_controller: APIController,
+):
+    # GIVEN
+    get_issue_mock.return_value = APIControllerResponse(
+        result=JiraIssueSearchResponse(issues=[jira_issues[1]])
+    )
+    create_work_item_mock.return_value = APIControllerResponse(
+        result=JiraBaseIssue(id='2', key='WI-2')
+    )
+    # WHEN
+    response = await jira_api_controller.clone_work_item(jira_issues[1].key)
+    # THEN
+    assert response == APIControllerResponse(result=JiraBaseIssue(id='2', key='WI-2'))
+    get_issue_mock.assert_awaited_once_with(issue_id_or_key=jira_issues[1].key)
+    create_work_item_mock.assert_awaited_once_with(
+        {
+            'summary': f'(cloned) {jira_issues[1].summary}',
+            'project_key': jira_issues[1].project.key,
+            'issue_type_id': jira_issues[1].issue_type.id,
+            'description': jira_issues[1].description or '',
+            'reporter_account_id': '1',
+            'parent_key': 'P2',
+            'priority': '1',
+            'duedate': '2025-10-12',
+        }
+    )
+
+
+@pytest.mark.asyncio
+@patch.object(APIController, 'create_work_item')
+@patch.object(APIController, 'get_issue')
+async def test_clone_work_item_with_custom_summary_succeeds(
+    get_issue_mock: AsyncMock,
+    create_work_item_mock: AsyncMock,
+    jira_issues,
+    jira_api_controller: APIController,
+):
+    # GIVEN
+    get_issue_mock.return_value = APIControllerResponse(
+        result=JiraIssueSearchResponse(issues=[jira_issues[1]])
+    )
+    create_work_item_mock.return_value = APIControllerResponse(
+        result=JiraBaseIssue(id='2', key='WI-2')
+    )
+    # WHEN
+    response = await jira_api_controller.clone_work_item(jira_issues[1].key, 'new summary')
+    # THEN
+    assert response == APIControllerResponse(result=JiraBaseIssue(id='2', key='WI-2'))
+    get_issue_mock.assert_awaited_once_with(issue_id_or_key=jira_issues[1].key)
+    create_work_item_mock.assert_awaited_once_with(
+        {
+            'summary': 'new summary',
+            'project_key': jira_issues[1].project.key,
+            'issue_type_id': jira_issues[1].issue_type.id,
+            'description': jira_issues[1].description or '',
+            'reporter_account_id': '1',
+            'parent_key': 'P2',
+            'priority': '1',
+            'duedate': '2025-10-12',
+        }
+    )
+
+
+@pytest.mark.asyncio
+@patch.object(JiraAPI, 'archive_work_item')
+async def test_archive_work_not_supported(
+    archive_work_item_mock: AsyncMock, jira_api_controller_for_jira_dc: APIController
+):
+    # WHEN
+    response = await jira_api_controller_for_jira_dc.archive_work_item('WI-1')
+    # THEN
+    assert response == APIControllerResponse(
+        success=False, error='Archiving work items is not supported by Jira DC installations.'
+    )
+    archive_work_item_mock.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@patch.object(JiraAPI, 'archive_work_item')
+async def test_unarchive_work_not_supported(
+    archive_work_item_mock: AsyncMock, jira_api_controller_for_jira_dc: APIController
+):
+    # WHEN
+    response = await jira_api_controller_for_jira_dc.unarchive_work_item('WI-1')
+    # THEN
+    assert response == APIControllerResponse(
+        success=False, error='Unarchiving work items is not supported by Jira DC installations.'
+    )
+    archive_work_item_mock.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@patch.object(JiraAPI, 'archive_work_item')
+async def test_archive_work_item_succeeds(
+    archive_work_item_mock: AsyncMock, jira_issues, jira_api_controller: APIController
+):
+    # GIVEN
+    archive_work_item_mock.return_value = {
+        'errors': {
+            'issueIsSubtask': {
+                'count': 3,
+                'issueIdsOrKeys': ['ST-1', 'ST-2', 'ST-3'],
+                'message': 'Issue is subtask.',
+            },
+            'issuesInArchivedProjects': {
+                'count': 2,
+                'issueIdsOrKeys': ['AR-1', 'AR-2'],
+                'message': 'Issue exists in archived project.',
+            },
+            'issuesInUnlicensedProjects': {
+                'count': 3,
+                'issueIdsOrKeys': ['UL-1', 'UL-2', 'UL-3'],
+                'message': 'Issues with these IDs are in unlicensed projects.',
+            },
+            'issuesNotFound': {
+                'count': 3,
+                'issueIdsOrKeys': ['PR-1', 'PR-2', 'PR-3'],
+                'message': 'Issue not found.',
+            },
+            'userDoesNotHavePermission': {
+                'count': 2,
+                'issueIdsOrKeys': ['PR-1', 'PR-2'],
+                'message': 'Permission denied.',
+            },
+        },
+        'numberOfIssuesUpdated': 1,
+    }
+    # WHEN
+    response = await jira_api_controller.archive_work_item(jira_issues[1].key)
+    # THEN
+    assert response == APIControllerResponse(
+        result=WorkItemArchivalSyncResponse(
+            number_of_issues_updated=1,
+            errors=WorkItemArchivalErrors(
+                issue_is_subtask=WorkItemArchivalIssueIsSubtaskError(
+                    count=3, message='Issue is subtask.', issue_ids_or_keys=['ST-1', 'ST-2', 'ST-3']
+                ),
+                issues_in_archived_projects=WorkItemArchivalIssuesInArchivedProjectsError(
+                    count=2,
+                    message='Issue exists in archived project.',
+                    issue_ids_or_keys=['AR-1', 'AR-2'],
+                ),
+                issues_in_unlicensed_projects=WorkItemArchivalIssuesInUnlicensedProjectsError(
+                    count=3,
+                    message='Issues with these IDs are in unlicensed projects.',
+                    issue_ids_or_keys=['UL-1', 'UL-2', 'UL-3'],
+                ),
+                issues_not_found=WorkItemArchivalIssuesNotFoundError(
+                    count=3,
+                    message='Issue not found.',
+                    issue_ids_or_keys=['PR-1', 'PR-2', 'PR-3'],
+                ),
+                user_does_not_have_permission=WorkItemArchivalUserDoesNotHavePermissionError(
+                    count=2,
+                    message='Permission denied.',
+                    issue_ids_or_keys=['PR-1', 'PR-2'],
+                ),
+            ),
+        )
+    )
+    archive_work_item_mock.assert_awaited_once_with(jira_issues[1].key)
+
+
+@pytest.mark.asyncio
+@patch.object(JiraAPI, 'archive_work_item')
+async def test_archive_work_item_succeeds_without_errors(
+    archive_work_item_mock: AsyncMock, jira_issues, jira_api_controller: APIController
+):
+    # GIVEN
+    archive_work_item_mock.return_value = {'errors': {}, 'numberOfIssuesUpdated': 1}
+    # WHEN
+    response = await jira_api_controller.archive_work_item(jira_issues[1].key)
+    # THEN
+    assert response == APIControllerResponse(
+        result=WorkItemArchivalSyncResponse(number_of_issues_updated=1, errors=None)
+    )
+    archive_work_item_mock.assert_awaited_once_with(jira_issues[1].key)
+
+
+@pytest.mark.asyncio
+@patch.object(JiraAPI, 'archive_work_item')
+async def test_archive_work_item_fails(
+    archive_work_item_mock: AsyncMock, jira_api_controller: APIController
+):
+    # GIVEN
+    archive_work_item_mock.side_effect = ValueError('test error')
+    # WHEN
+    response = await jira_api_controller.archive_work_item('WI-1')
+    # THEN
+    assert response == APIControllerResponse(success=False, error='test error')
+
+
+@pytest.mark.asyncio
+@patch.object(JiraAPI, 'unarchive_work_item')
+async def test_unarchive_work_item_succeeds(
+    unarchive_work_item_mock: AsyncMock, jira_issues, jira_api_controller: APIController
+):
+    # GIVEN
+    unarchive_work_item_mock.return_value = {
+        'errors': {
+            'issueIsSubtask': {
+                'count': 3,
+                'issueIdsOrKeys': ['ST-1', 'ST-2', 'ST-3'],
+                'message': 'Issue is subtask.',
+            },
+            'issuesInArchivedProjects': {
+                'count': 2,
+                'issueIdsOrKeys': ['AR-1', 'AR-2'],
+                'message': 'Issue exists in archived project.',
+            },
+            'issuesInUnlicensedProjects': {
+                'count': 3,
+                'issueIdsOrKeys': ['UL-1', 'UL-2', 'UL-3'],
+                'message': 'Issues with these IDs are in unlicensed projects.',
+            },
+            'issuesNotFound': {
+                'count': 3,
+                'issueIdsOrKeys': ['PR-1', 'PR-2', 'PR-3'],
+                'message': 'Issue not found.',
+            },
+            'userDoesNotHavePermission': {
+                'count': 2,
+                'issueIdsOrKeys': ['PR-1', 'PR-2'],
+                'message': 'Permission denied.',
+            },
+        },
+        'numberOfIssuesUpdated': 1,
+    }
+    # WHEN
+    response = await jira_api_controller.unarchive_work_item(jira_issues[1].key)
+    # THEN
+    assert response == APIControllerResponse(
+        result=WorkItemArchivalSyncResponse(
+            number_of_issues_updated=1,
+            errors=WorkItemArchivalErrors(
+                issue_is_subtask=WorkItemArchivalIssueIsSubtaskError(
+                    count=3, message='Issue is subtask.', issue_ids_or_keys=['ST-1', 'ST-2', 'ST-3']
+                ),
+                issues_in_archived_projects=WorkItemArchivalIssuesInArchivedProjectsError(
+                    count=2,
+                    message='Issue exists in archived project.',
+                    issue_ids_or_keys=['AR-1', 'AR-2'],
+                ),
+                issues_in_unlicensed_projects=WorkItemArchivalIssuesInUnlicensedProjectsError(
+                    count=3,
+                    message='Issues with these IDs are in unlicensed projects.',
+                    issue_ids_or_keys=['UL-1', 'UL-2', 'UL-3'],
+                ),
+                issues_not_found=WorkItemArchivalIssuesNotFoundError(
+                    count=3,
+                    message='Issue not found.',
+                    issue_ids_or_keys=['PR-1', 'PR-2', 'PR-3'],
+                ),
+                user_does_not_have_permission=WorkItemArchivalUserDoesNotHavePermissionError(
+                    count=2,
+                    message='Permission denied.',
+                    issue_ids_or_keys=['PR-1', 'PR-2'],
+                ),
+            ),
+        )
+    )
+    unarchive_work_item_mock.assert_awaited_once_with(jira_issues[1].key)
+
+
+@pytest.mark.asyncio
+@patch.object(JiraAPI, 'unarchive_work_item')
+async def test_unarchive_work_item_succeeds_without_errors(
+    unarchive_work_item_mock: AsyncMock, jira_issues, jira_api_controller: APIController
+):
+    # GIVEN
+    unarchive_work_item_mock.return_value = {'errors': {}, 'numberOfIssuesUpdated': 1}
+    # WHEN
+    response = await jira_api_controller.unarchive_work_item(jira_issues[1].key)
+    # THEN
+    assert response == APIControllerResponse(
+        result=WorkItemArchivalSyncResponse(number_of_issues_updated=1, errors=None)
+    )
+    unarchive_work_item_mock.assert_awaited_once_with(jira_issues[1].key)
+
+
+@pytest.mark.asyncio
+@patch.object(JiraAPI, 'unarchive_work_item')
+async def test_unarchive_work_item_fails(
+    archive_work_item_mock: AsyncMock, jira_api_controller: APIController
+):
+    # GIVEN
+    archive_work_item_mock.side_effect = ValueError('test error')
+    # WHEN
+    response = await jira_api_controller.unarchive_work_item('WI-1')
+    # THEN
+    assert response == APIControllerResponse(success=False, error='test error')
+
+
+@pytest.mark.asyncio
+@patch.object(JiraAPI, 'retrieve_work_item_votes')
+async def test_get_work_item_votes_not_supported(
+    retrieve_work_item_votes_mock: AsyncMock, jira_api_controller_for_jira_dc: APIController
+):
+    # WHEN
+    response = await jira_api_controller_for_jira_dc.get_work_item_votes('WI-1')
+    # THEN
+    assert response == APIControllerResponse(
+        success=False, error='Voting for work items is not supported by Jira DC installations.'
+    )
+    retrieve_work_item_votes_mock.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@patch.object(JiraAPI, 'retrieve_work_item_votes')
+async def test_get_work_item_votes_fails(
+    retrieve_work_item_votes_mock: AsyncMock, jira_api_controller: APIController
+):
+    # GIVEN
+    retrieve_work_item_votes_mock.side_effect = ValueError('test error')
+    # WHEN
+    response = await jira_api_controller.get_work_item_votes('WI-1')
+    # THEN
+    assert response == APIControllerResponse(success=False, error='test error')
+    retrieve_work_item_votes_mock.assert_awaited_once_with('WI-1')
+
+
+@pytest.mark.asyncio
+@patch.object(JiraAPI, 'retrieve_work_item_votes')
+async def test_get_work_item_votes_succeeds(
+    retrieve_work_item_votes_mock: AsyncMock, jira_api_controller: APIController
+):
+    # GIVEN
+    retrieve_work_item_votes_mock.return_value = {
+        'hasVoted': True,
+        'self': 'https://your-domain.atlassian.net/rest/api/issue/MKY-1/votes',
+        'voters': [
+            {
+                'accountId': '5b10a2844c20165700ede21g',
+                'accountType': 'atlassian',
+                'active': False,
+                'displayName': 'Bart',
+                'key': '',
+                'name': '',
+                'self': 'https://your-domain.atlassian.net/rest/api/3/user?accountId=5b10a2844c20165700ede21g',
+            }
+        ],
+        'votes': 24,
+    }
+    # WHEN
+    response = await jira_api_controller.get_work_item_votes('WI-1')
+    # THEN
+    retrieve_work_item_votes_mock.assert_awaited_once_with('WI-1')
+    assert response == APIControllerResponse(
+        success=True,
+        result=Votes(
+            has_voted=True,
+            votes=24,
+            voters=[
+                JiraUser(
+                    account_id='5b10a2844c20165700ede21g',
+                    active=False,
+                    display_name='Bart',
+                )
+            ],
+        ),
+    )
+
+
+@pytest.mark.asyncio
+@patch.object(JiraAPI, 'add_work_item_vote')
+async def test_update_work_item_vote_not_supported(
+    add_work_item_vote_mock: AsyncMock, jira_api_controller_for_jira_dc: APIController
+):
+    # WHEN
+    response = await jira_api_controller_for_jira_dc.update_work_item_vote('WI-1', True)
+    # THEN
+    assert response == APIControllerResponse(
+        success=False, error='Voting for work items is not supported by Jira DC installations.'
+    )
+    add_work_item_vote_mock.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@patch.object(JiraAPI, 'add_work_item_vote')
+async def test_update_work_item_vote_fails_when_vote_is_true(
+    add_work_item_vote_mock: AsyncMock, jira_api_controller: APIController
+):
+    # GIVEN
+    add_work_item_vote_mock.side_effect = ValueError('test error')
+    # WHEN
+    response = await jira_api_controller.update_work_item_vote('WI-1', True)
+    # THEN
+    assert response == APIControllerResponse(success=False, error='test error')
+    add_work_item_vote_mock.assert_awaited_once_with('WI-1')
+
+
+@pytest.mark.asyncio
+@patch.object(JiraAPI, 'delete_work_item_vote')
+async def test_update_work_item_vote_fails_when_vote_is_false(
+    delete_work_item_vote_mock: AsyncMock, jira_api_controller: APIController
+):
+    # GIVEN
+    delete_work_item_vote_mock.side_effect = ValueError('test error')
+    # WHEN
+    response = await jira_api_controller.update_work_item_vote('WI-1', False)
+    # THEN
+    assert response == APIControllerResponse(success=False, error='test error')
+    delete_work_item_vote_mock.assert_awaited_once_with('WI-1')
+
+
+@pytest.mark.asyncio
+@patch.object(JiraAPI, 'add_work_item_vote')
+async def test_update_work_item_vote_succeeds_when_vote_is_true(
+    add_work_item_vote_mock: AsyncMock, jira_api_controller: APIController
+):
+    # GIVEN
+    add_work_item_vote_mock.return_value = {}
+    # WHEN
+    response = await jira_api_controller.update_work_item_vote('WI-1', True)
+    # THEN
+    assert response == APIControllerResponse(success=True)
+    add_work_item_vote_mock.assert_awaited_once_with('WI-1')
+
+
+@pytest.mark.asyncio
+@patch.object(JiraAPI, 'delete_work_item_vote')
+async def test_update_work_item_vote_succeeds_when_vote_is_false(
+    delete_work_item_vote_mock: AsyncMock, jira_api_controller: APIController
+):
+    # GIVEN
+    delete_work_item_vote_mock.return_value = {}
+    # WHEN
+    response = await jira_api_controller.update_work_item_vote('WI-1', False)
+    # THEN
+    assert response == APIControllerResponse(success=True)
+    delete_work_item_vote_mock.assert_awaited_once_with('WI-1')
+
+
+@pytest.mark.asyncio
+@patch.object(JiraAPI, 'retrieve_work_item_watchers')
+async def test_gget_work_item_watchers_not_supported(
+    retrieve_work_item_watchers_mock: AsyncMock, jira_api_controller_for_jira_dc: APIController
+):
+    # WHEN
+    response = await jira_api_controller_for_jira_dc.get_work_item_watchers('WI-1')
+    # THEN
+    assert response == APIControllerResponse(
+        success=False, error='Watching issues is not supported by Jira DC installations.'
+    )
+    retrieve_work_item_watchers_mock.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@patch.object(JiraAPI, 'retrieve_work_item_watchers')
+async def test_get_work_item_watchers_fails(
+    retrieve_work_item_watchers_mock: AsyncMock, jira_api_controller: APIController
+):
+    # GIVEN
+    retrieve_work_item_watchers_mock.side_effect = ValueError('test error')
+    # WHEN
+    response = await jira_api_controller.get_work_item_watchers('WI-1')
+    # THEN
+    assert response == APIControllerResponse(success=False, error='test error')
+    retrieve_work_item_watchers_mock.assert_awaited_once_with('WI-1')
+
+
+@pytest.mark.asyncio
+@patch.object(JiraAPI, 'retrieve_work_item_watchers')
+async def test_get_work_item_watchers_succeeds(
+    retrieve_work_item_watchers_mock: AsyncMock, jira_api_controller: APIController
+):
+    # GIVEN
+    retrieve_work_item_watchers_mock.return_value = {
+        'isWatching': False,
+        'self': 'https://your-domain.atlassian.net/rest/api/3/issue/EX-1/watchers',
+        'watchCount': 1,
+        'watchers': [
+            {
+                'accountId': '5b10a2844c20165700ede21g',
+                'active': False,
+                'displayName': 'Bart',
+                'self': 'https://your-domain.atlassian.net/rest/api/3/user?accountId=5b10a2844c20165700ede21g',
+            }
+        ],
+    }
+    # WHEN
+    response = await jira_api_controller.get_work_item_watchers('WI-1')
+    # THEN
+    retrieve_work_item_watchers_mock.assert_awaited_once_with('WI-1')
+    assert response == APIControllerResponse(
+        success=True,
+        result=Watchers(
+            is_watching=False,
+            count=1,
+            watchers=[
+                JiraUser(
+                    account_id='5b10a2844c20165700ede21g',
+                    active=False,
+                    display_name='Bart',
+                )
+            ],
+        ),
+    )
+
+
+@pytest.mark.asyncio
+@patch.object(JiraAPI, 'delete_watcher')
+@patch.object(JiraAPI, 'add_watcher')
+async def test_update_work_item_watch_status_not_supported(
+    add_watcher_mock: AsyncMock,
+    delete_watcher_mock: AsyncMock,
+    jira_api_controller_for_jira_dc: APIController,
+):
+    # WHEN
+    response = await jira_api_controller_for_jira_dc.update_work_item_watch_status('WI-1', True)
+    # THEN
+    assert response == APIControllerResponse(
+        success=False, error='Watching issues is not supported by Jira DC installations.'
+    )
+    add_watcher_mock.assert_not_awaited()
+    delete_watcher_mock.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@patch.object(APIController, 'myself')
+@patch.object(JiraAPI, 'delete_watcher')
+@patch.object(JiraAPI, 'add_watcher')
+async def test_update_work_item_watch_status_unable_to_fetch_user_details(
+    add_watcher_mock: AsyncMock,
+    delete_watcher_mock: AsyncMock,
+    myself_mock: AsyncMock,
+    jira_api_controller: APIController,
+):
+    # GIVEN
+    myself_mock.return_value = APIControllerResponse(success=False)
+    # WHEN
+    response = await jira_api_controller.update_work_item_watch_status('WI-1', True)
+    # THEN
+    assert response == APIControllerResponse(success=False)
+    add_watcher_mock.assert_not_awaited()
+    delete_watcher_mock.assert_not_awaited()
+    myself_mock.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@patch.object(APIController, 'myself')
+@patch.object(JiraAPI, 'delete_watcher')
+@patch.object(JiraAPI, 'add_watcher')
+async def test_update_work_item_watch_status_add_watcher_fails(
+    add_watcher_mock: AsyncMock,
+    delete_watcher_mock: AsyncMock,
+    myself_mock: AsyncMock,
+    jira_api_controller: APIController,
+):
+    # GIVEN
+    myself_mock.return_value = APIControllerResponse(
+        result=JiraMyselfInfo(
+            account_id='12345',
+            account_type='atlassian',
+            active=True,
+            display_name='Bart',
+            email='bart@simpson.com',
+            groups=[],
+        )
+    )
+    add_watcher_mock.side_effect = ValueError('test error')
+    # WHEN
+    response = await jira_api_controller.update_work_item_watch_status('WI-1', True)
+    # THEN
+    assert response == APIControllerResponse(success=False, error='test error')
+    add_watcher_mock.assert_awaited_once_with('WI-1', '12345')
+    delete_watcher_mock.assert_not_awaited()
+    myself_mock.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@patch.object(APIController, 'myself')
+@patch.object(JiraAPI, 'delete_watcher')
+@patch.object(JiraAPI, 'add_watcher')
+async def test_update_work_item_watch_status_delete_watcher_fails(
+    add_watcher_mock: AsyncMock,
+    delete_watcher_mock: AsyncMock,
+    myself_mock: AsyncMock,
+    jira_api_controller: APIController,
+):
+    # GIVEN
+    myself_mock.return_value = APIControllerResponse(
+        result=JiraMyselfInfo(
+            account_id='12345',
+            account_type='atlassian',
+            active=True,
+            display_name='Bart',
+            email='bart@simpson.com',
+            groups=[],
+        )
+    )
+    delete_watcher_mock.side_effect = ValueError('test error')
+    # WHEN
+    response = await jira_api_controller.update_work_item_watch_status('WI-1', False)
+    # THEN
+    assert response == APIControllerResponse(success=False, error='test error')
+    delete_watcher_mock.assert_awaited_once_with('WI-1', '12345')
+    add_watcher_mock.assert_not_awaited()
+    myself_mock.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@patch.object(APIController, 'myself')
+@patch.object(JiraAPI, 'delete_watcher')
+@patch.object(JiraAPI, 'add_watcher')
+async def test_update_work_item_watch_status_add_watcher_succeeds(
+    add_watcher_mock: AsyncMock,
+    delete_watcher_mock: AsyncMock,
+    myself_mock: AsyncMock,
+    jira_api_controller: APIController,
+):
+    # GIVEN
+    myself_mock.return_value = APIControllerResponse(
+        result=JiraMyselfInfo(
+            account_id='12345',
+            account_type='atlassian',
+            active=True,
+            display_name='Bart',
+            email='bart@simpson.com',
+            groups=[],
+        )
+    )
+    add_watcher_mock.return_value = {}
+    # WHEN
+    response = await jira_api_controller.update_work_item_watch_status('WI-1', True)
+    # THEN
+    assert response == APIControllerResponse(success=True)
+    add_watcher_mock.assert_awaited_once_with('WI-1', '12345')
+    delete_watcher_mock.assert_not_awaited()
+    myself_mock.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@patch.object(APIController, 'myself')
+@patch.object(JiraAPI, 'delete_watcher')
+@patch.object(JiraAPI, 'add_watcher')
+async def test_update_work_item_watch_status_delete_watcher_succeeds(
+    add_watcher_mock: AsyncMock,
+    delete_watcher_mock: AsyncMock,
+    myself_mock: AsyncMock,
+    jira_api_controller: APIController,
+):
+    # GIVEN
+    myself_mock.return_value = APIControllerResponse(
+        result=JiraMyselfInfo(
+            account_id='12345',
+            account_type='atlassian',
+            active=True,
+            display_name='Bart',
+            email='bart@simpson.com',
+            groups=[],
+        )
+    )
+    delete_watcher_mock.return_value = {}
+    # WHEN
+    response = await jira_api_controller.update_work_item_watch_status('WI-1', False)
+    # THEN
+    assert response == APIControllerResponse(success=True)
+    delete_watcher_mock.assert_awaited_once_with('WI-1', '12345')
+    add_watcher_mock.assert_not_awaited()
+    myself_mock.assert_awaited_once()
